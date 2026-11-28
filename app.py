@@ -6,6 +6,7 @@ from dotenv import load_dotenv
 # Load env variables so API keys are present
 load_dotenv(dotenv_path=Path(__file__).resolve().parent / ".env")
 
+from backend import query_service
 from backend.chain_builder import build_rag_chain
 from backend.utils.response_utils import clean_llm_response
 from backend.utils.cache_utils import get_response_cache
@@ -73,30 +74,19 @@ if prompt := st.chat_input("E.g., Who is the director?"):
                 message_placeholder.markdown(f"⚡ **(Cached Response)**\n\n{clean_answer}")
                 
             else:
-                # 3. Query LLM & Vector DB
                 with st.spinner("Searching the knowledge base..."):
                     try:
-                        # Compile recent chat history (last 4 messages to save tokens/distraction)
-                        chat_history_str = ""
-                        for msg in st.session_state.messages[-4:]:
-                            role = "User" if msg["role"] == "user" else "Assistant"
-                            chat_history_str += f"{role}: {msg['content']}\n\n"
-
-                        response = rag_chain.invoke({
-                            "question": prompt,
-                            "chat_history": chat_history_str
-                        })
-                        clean_answer = clean_llm_response(response)
-                        
-                        # Save to cache for next time
-                        response_cache.put(prompt, clean_answer)
-                        
-                        # Display
-                        message_placeholder.markdown(clean_answer)
+                        result = query_service.answer_question(prompt, PLATFORM_STREAMLIT, chat_history_str)
+                        clean_answer = result.answer
+                        if result.escalated:
+                            message_placeholder.markdown(f"🚨 **Escalated Issue:**\n\n{clean_answer}")
+                        elif result.cache_hit:
+                            message_placeholder.markdown(f"⚡ **(Cached Response)**\n\n{clean_answer}")
+                        else:
+                            message_placeholder.markdown(clean_answer)
                     except Exception as e:
                         clean_answer = f"Sorry, an error occurred while generating the answer: {e}"
                         message_placeholder.markdown(clean_answer)
-
         # Log query metrics for the professor
         response_time_ms = (time.time() - start_time) * 1000
         try:
