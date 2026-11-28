@@ -40,8 +40,7 @@ def _strip_thinking_tags(text):
     # If the text is completely empty after stripping, return a fallback message
     text = text.strip()
     if not text:
-        return "I apologize, but my response was cut off before I could finish my thought. Please try asking your question again!"
-        
+        return CUTOFF_FALLBACK_MESSAGE        
     return text
 
 
