@@ -19,6 +19,10 @@ MIN_NAV_CLUSTER_SIZE = 20
 # ("Faculty", "Contact", "Research") almost never do.
 DIGIT_PATTERN = re.compile(r"\d")
 
+# Three or more new lines in a row = a long run of blank lines.
+BLANK_LINE_RUN_PATTERN = re.compile(r"\n{3,}")
+# What we replace a long run with: one empty line between paragraphs.
+PARAGRAPH_BREAK = "\n\n"
 
 def _remove_duplicate_lines(text):
     """
@@ -98,20 +102,48 @@ def _remove_navigation_clusters(text):
     _flush_cluster()
     return "\n".join(kept_lines)
 
+def _strip_line_ends(text):
+    """
+    Description: Removes spaces at the end of every line, so a line that
+        only has spaces counts as a truly empty line.
+    Inputs: text (string). No globals read.
+    Outputs: returns a string. No globals changed.
+    Dependencies: none.
+    Utilities: called by clean_page_text().
+    """
+    return "\n".join(line.rstrip() for line in text.split("\n"))
+
+
+def _collapse_blank_lines(text):
+    """
+    Description: Turns long runs of empty lines into a single empty line
+        and trims the start and end of the page. Keeps paragraph breaks,
+        removes the empty space around them.
+    Inputs: text (string). Reads globals BLANK_LINE_RUN_PATTERN,
+        PARAGRAPH_BREAK.
+    Outputs: returns a string. No globals changed.
+    Dependencies: none.
+    Utilities: called by clean_page_text().
+    """
+    return BLANK_LINE_RUN_PATTERN.sub(PARAGRAPH_BREAK, text).strip()
 
 def clean_page_text(text):
     """
-    Description: Runs one page's raw scraped text through both cleaning
-        steps - duplicate-line removal, then navigation-cluster removal.
-        Pure transformation, easy to unit test with plain strings.
+    Description: Runs one page's raw scraped text through all cleaning
+        steps - duplicate-line removal, navigation-cluster removal, then
+        blank-line tidy-up. Pure transformation, easy to unit test with
+        plain strings.
     Inputs: text (string). No globals read directly (its helpers do).
     Outputs: returns a cleaned string. No globals changed.
-    Dependencies: calls _remove_duplicate_lines(), _remove_navigation_clusters().
+    Dependencies: calls _remove_duplicate_lines(),
+        _remove_navigation_clusters(), _strip_line_ends(),
+        _collapse_blank_lines().
     Utilities: called by clean_scraped_documents().
     """
     text = _remove_duplicate_lines(text)
-    return _remove_navigation_clusters(text)
-
+    text = _remove_navigation_clusters(text)
+    text = _strip_line_ends(text)
+    return _collapse_blank_lines(text)
 
 def clean_scraped_documents(documents):
     """

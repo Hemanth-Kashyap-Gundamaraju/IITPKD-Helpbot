@@ -4,9 +4,11 @@ Description: Unit tests for backend.DatabaseBuilder.text_cleaning.
     so we can test them directly with plain string inputs.
 """
 from backend.DatabaseBuilder.text_cleaning import (
+    _collapse_blank_lines,
     _remove_duplicate_lines,
     _is_probably_nav_line,
     _remove_navigation_clusters,
+    _strip_line_ends,
     clean_page_text,
 )
 
@@ -123,3 +125,21 @@ def test_clean_page_text_runs_both_cleaning_steps():
     result_lines = set(result.splitlines())
     assert len(result_lines.intersection(middle_menus)) == 0 # check if the middle lines are skipped
     assert "Contact us at 678557" in result                 # real content (has digits) kept
+# ---------------------------------------------------------------------------
+# _strip_line_ends and _collapse_blank_lines
+# ---------------------------------------------------------------------------
+
+def test_strip_line_ends_makes_space_only_lines_empty():
+    assert _strip_line_ends("Hello  \n   \nWorld ") == "Hello\n\nWorld"
+
+
+def test_collapse_blank_lines_keeps_one_empty_line():
+    assert _collapse_blank_lines("A\n\n\n\n\nB") == "A\n\nB"
+
+
+def test_collapse_blank_lines_keeps_normal_paragraph_break():
+    assert _collapse_blank_lines("A\n\nB") == "A\n\nB"
+
+
+def test_collapse_blank_lines_trims_start_and_end():
+    assert _collapse_blank_lines("\n\nA\n\n") == "A"
