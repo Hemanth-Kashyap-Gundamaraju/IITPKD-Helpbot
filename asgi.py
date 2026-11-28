@@ -7,6 +7,11 @@ from backend.query_service import PLATFORM_WHATSAPP, PLATFORM_CHAT_API
 from backend.utils.analytics import get_query_logger
 from whatsapp.whatsapp_sender import WhatsAppSender, extract_incoming_text_message
 import config
+from typing import Optional
+
+class ChatRequest(BaseModel):
+    message: str
+    session_id: Optional[str] = None   # the caller makes up a random id and keeps sending it
 
 app = FastAPI()
 
@@ -60,7 +65,8 @@ async def whatsapp_webhook(request: Request):
             return {"status": "success"}
 
         message_body, sender_phone = incoming
-        result = await query_service.answer_question_async(message_body, PLATFORM_WHATSAPP)
+        # /chat: the session id comes from the caller (None = no memory)
+        result = await query_service.answer_question_async(payload.message, PLATFORM_CHAT_API, payload.session_id)
         await whatsapp_sender.send_text(sender_phone, result.answer)
         return {"status": "success"}
     except Exception as e:

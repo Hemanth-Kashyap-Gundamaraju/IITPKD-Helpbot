@@ -1,12 +1,14 @@
 import sys
 import time
 import threading
+from backend import query_service
+from backend.query_service import PLATFORM_CLI
 from backend.utils.response_utils import clean_llm_response
 from backend.utils.cache_utils import get_response_cache
 from backend.utils.analytics import get_query_logger
 from backend.utils.escalation import get_escalation_handler
 
-
+CLI_SESSION_ID = "cli-session"   # one terminal window = one conversation
 class LoadingIndicator:
     """
     Description: Shows a live ticking "Thinking... [Ns]" counter on the
@@ -80,7 +82,7 @@ def execute_query_with_loading(rag_chain, user_question):
     indicator = LoadingIndicator()
     try:
         indicator.start()
-        result = query_service.answer_question(user_question, PLATFORM_CLI)
+        result = query_service.answer_question(user_question, PLATFORM_CLI, CLI_SESSION_ID)
         indicator.stop()
         print(f"Answer: {result.answer}")
     except Exception as e:

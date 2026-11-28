@@ -100,3 +100,16 @@ WHATSAPP_GRAPH_BASE_URL = os.getenv(
     "WHATSAPP_GRAPH_BASE_URL", "https://graph.facebook.com"
 )
 WHATSAPP_MESSAGE_TYPE = os.getenv("WHATSAPP_MESSAGE_TYPE", "text")
+
+# ---------------------------------------------------------------------------
+# Chat memory settings
+# ---------------------------------------------------------------------------
+# How many past messages we remember per conversation (4 = last 2 exchanges).
+CHAT_HISTORY_MAX_MESSAGES = int(os.getenv("CHAT_HISTORY_MAX_MESSAGES", "4"))
+# A conversation is forgotten after this many seconds without a new message.
+CHAT_HISTORY_TTL_SECONDS = int(os.getenv("CHAT_HISTORY_TTL_SECONDS", "1800"))
+# At most this many conversations are kept at the same time.
+CHAT_HISTORY_MAX_SESSIONS = int(os.getenv("CHAT_HISTORY_MAX_SESSIONS", "1000"))
+# Long messages are cut to this many characters before being remembered
+# (keeps the prompt small and the LLM cost low).
+CHAT_HISTORY_MESSAGE_MAX_CHARS = int(os.getenv("CHAT_HISTORY_MESSAGE_MAX_CHARS", "500"))
