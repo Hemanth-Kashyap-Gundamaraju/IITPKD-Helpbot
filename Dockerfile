@@ -45,7 +45,6 @@ USER appuser
 
 # Copy the source code into the container.
 COPY --chown=appuser:appuser . .
-# --- Fix: give HuggingFace a real, writable folder for its cache ---
 
 # Expose the port that the application listens on.
 EXPOSE 8000

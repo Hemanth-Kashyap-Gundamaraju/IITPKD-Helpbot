@@ -3,13 +3,12 @@ uvicorn[standard]
 pydantic
 requests
 langchain-pinecone
-pinecone-client
+pinecone
 langchain-google-genai
 google-generativeai
 langchain
 langchain-community
 langchain-text-splitters
-langchain-google-genai
 python-dotenv
 pytest
 bs4

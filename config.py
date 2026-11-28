@@ -7,9 +7,9 @@ Description: Central settings file for the whole project. Every value here
     environment directly.
 Inputs: none (this file has no functions - it runs once on import).
 Outputs: none.
-Dependencies: none.
+Dependencies: python-dotenv (to load the .env file).
 Utilities: imported by every other module in the project (scraper.py,
-    vector_store.py, chain_builder.py, cron_ingest.py, cli.py, asgi.py, etc).
+    vector_store.py, chain_builder.py, time_utils.py, cli.py, asgi.py, etc).
 """
 
 from pathlib import Path
@@ -26,7 +26,6 @@ load_dotenv(dotenv_path=PROJECT_ROOT / ".env")
 DEFAULT_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chatbot/1.0"
 USER_AGENT = os.getenv("USER_AGENT", DEFAULT_USER_AGENT)
 os.environ.setdefault("USER_AGENT", USER_AGENT)
-APP_ENV = os.getenv("APP_ENV", "local").strip().lower()
 
 DEFAULT_SCRAPER_USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
@@ -35,14 +34,9 @@ DEFAULT_SCRAPER_USER_AGENT = (
 # ---------------------------------------------------------------------------
 # Scraper settings
 # ---------------------------------------------------------------------------
-TARGET_URLS = [
-    "https://iitpkd.ac.in/",
-    "https://iitpkd.ac.in/academics",
-    "https://iitpkd.ac.in/admission",
-    "https://iitpkd.ac.in/tenders",
-]
+DEFAULT_SCRAPER_BASE_URL = "https://iitpkd.ac.in/"
 
-SCRAPER_BASE_URL = os.getenv("SCRAPER_BASE_URL", TARGET_URLS[0])
+SCRAPER_BASE_URL = os.getenv("SCRAPER_BASE_URL", DEFAULT_SCRAPER_BASE_URL)
 SCRAPER_DISCOVERY_MAX_PAGES = int(os.getenv("SCRAPER_DISCOVERY_MAX_PAGES", "25"))
 SCRAPER_TARGET_MAX_PAGES = int(os.getenv("SCRAPER_TARGET_MAX_PAGES", "100"))
 SCRAPER_REQUEST_TIMEOUT = int(os.getenv("SCRAPER_REQUEST_TIMEOUT", "10"))
@@ -54,46 +48,46 @@ SCRAPER_HEADERS = {
 # ---------------------------------------------------------------------------
 # Text chunking settings
 # ---------------------------------------------------------------------------
-CHUNK_SIZE = 1000
-CHUNK_OVERLAP = 150
+CHUNK_SIZE = int(os.getenv("CHUNK_SIZE", "1000"))
+CHUNK_OVERLAP = int(os.getenv("CHUNK_OVERLAP", "150"))
 
 # ---------------------------------------------------------------------------
 # Vector DB / embeddings settings
 # ---------------------------------------------------------------------------
 PINECONE_INDEX_NAME = os.getenv("PINECONE_INDEX_NAME", "iit-pkd-index")
 PINECONE_API_KEY = os.getenv("PINECONE_API_KEY")
-RETRIEVER_TOP_K = int(os.getenv("RETRIEVER_TOP_K", "7"))
 
 if not PINECONE_API_KEY:
     raise RuntimeError("PINECONE_API_KEY must be set")
 
+# How many chunks we pull from Pinecone BEFORE removing junk (menu) chunks.
+RETRIEVER_FETCH_K = int(os.getenv("RETRIEVER_FETCH_K", "250"))
+# How many CLEAN chunks we finally give to the LLM.
+RETRIEVER_TOP_K = int(os.getenv("RETRIEVER_TOP_K", "7"))
+
 GOOGLE_API_KEY = os.getenv("GOOGLE_API_KEY")
 EMBEDDING_MODEL_NAME = os.getenv("EMBEDDING_MODEL_NAME", "models/gemini-embedding-2")
 
-VECTOR_DB_RETRY_ATTEMPTS = int(os.getenv("VECTOR_DB_RETRY_ATTEMPTS", "4"))
-VECTOR_DB_RETRY_SLEEP_BASE = float(os.getenv("VECTOR_DB_RETRY_SLEEP_BASE", "4"))
-VECTOR_DB_RETRY_SLEEP_JITTER_MIN = float(
-    os.getenv("VECTOR_DB_RETRY_SLEEP_JITTER_MIN", "1")
-)
-VECTOR_DB_RETRY_SLEEP_JITTER_MAX = float(
-    os.getenv("VECTOR_DB_RETRY_SLEEP_JITTER_MAX", "3")
-)
-
-INGESTION_BATCH_SIZE = int(os.getenv("INGESTION_BATCH_SIZE", "10"))
-INGESTION_RATE_LIMIT_COOLDOWN = int(os.getenv("INGESTION_RATE_LIMIT_COOLDOWN", "60"))
-INGESTION_BATCH_PAUSE = int(os.getenv("INGESTION_BATCH_PAUSE", "8"))
+# Upload this many chunks at a time, then wait this many seconds
+# (Gemini free tier allows about 100 requests per minute).
+INGESTION_BATCH_SIZE = int(os.getenv("INGESTION_BATCH_SIZE", "50"))
+INGESTION_BATCH_PAUSE = int(os.getenv("INGESTION_BATCH_PAUSE", "65"))
 
 # ---------------------------------------------------------------------------
-# LLM settings
+# LLM settings (Gemini)
 # ---------------------------------------------------------------------------
 LLM_MODEL_NAME = os.getenv("LLM_MODEL_NAME", "gemini-3.1-flash-lite")
 LLM_TEMPERATURE = float(os.getenv("LLM_TEMPERATURE", "0"))
 
-# Caps how many tokens the model can generate per answer (thinking + real
-# answer combined). Groq's free tier only allows 1000 output tokens per
-# MINUTE total, so keeping each single answer well under that stops us
-# from tripping the 429 rate-limit error.
-LLM_MAX_OUTPUT_TOKENS = int(os.getenv("LLM_MAX_OUTPUT_TOKENS", "800"))
+# Max tokens per answer (thinking + real answer together). If you see the
+# "response was cut off" message, raise this number.
+LLM_MAX_OUTPUT_TOKENS = int(os.getenv("LLM_MAX_OUTPUT_TOKENS", "2048"))
+
+# ---------------------------------------------------------------------------
+# Time settings
+# ---------------------------------------------------------------------------
+# Minutes ahead of UTC for the institute's clock. India = 5h30m = 330.
+TIMEZONE_OFFSET_MINUTES = int(os.getenv("TIMEZONE_OFFSET_MINUTES", "330"))
 
 # ---------------------------------------------------------------------------
 # WhatsApp settings

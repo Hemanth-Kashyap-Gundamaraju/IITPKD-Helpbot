@@ -6,10 +6,7 @@ from langchain_pinecone import PineconeVectorStore
 from backend.utils.embeddings_utils import get_embeddings
 import config
 from backend.utils.pinecone_index_utils import get_or_create_index
-from datetime import datetime
-
-def get_current_time():
-    return datetime.now().strftime("%A, %Y-%m-%d %I:%M %p")
+from backend.utils.time_utils import get_current_time
 
 # ---------------------------------------------------------------------------
 # GLOBAL SETTINGS
@@ -42,6 +39,76 @@ Question: {{question}}
 Answer:
 """
 
+JUNK_NEWLINE_LIMIT = 15            # a chunk with more new lines than this is a menu
+JUNK_MARKER_TEXT = "Englishहिन्दी"   # language-switch text found in junk chunks
+PDF_EXTENSION = ".pdf"
+UNKNOWN_SOURCE_LABEL = "Unknown Source"
+CHUNK_SEPARATOR = "\n\n---\n\n"
+
+
+def _get_source(doc):
+    """
+    Description: Reads the source URL of a chunk from its metadata.
+    Inputs: doc (Document). Reads global UNKNOWN_SOURCE_LABEL.
+    Outputs: returns a string.
+    Utilities: called by format_docs().
+    """
+    return doc.metadata.get("source", UNKNOWN_SOURCE_LABEL)
+
+
+def _is_pdf_source(source):
+    """
+    Description: Checks if a source is a PDF. PDF pages are never treated as junk.
+    Inputs: source (string). Reads global PDF_EXTENSION.
+    Outputs: returns True/False.
+    Utilities: called by _is_junk_chunk().
+    """
+    return source.lower().endswith(PDF_EXTENSION)
+
+
+def _is_junk_chunk(content, source):
+    """
+    Description: Decides if a chunk is a recurring menu/navigation chunk.
+    Inputs: content (string), source (string). Reads globals
+        JUNK_NEWLINE_LIMIT, JUNK_MARKER_TEXT.
+    Outputs: returns True/False.
+    Dependencies: calls _is_pdf_source().
+    Utilities: called by format_docs().
+    """
+    if _is_pdf_source(source):
+        return False
+    return content.count("\n") > JUNK_NEWLINE_LIMIT or JUNK_MARKER_TEXT in content
+
+
+def _format_one_chunk(content, source):
+    """
+    Description: Writes one chunk in the shape the prompt expects.
+    Inputs: content (string), source (string).
+    Outputs: returns a string.
+    Utilities: called by format_docs().
+    """
+    return f"Content:\n{content}\nSource: {source}"
+
+
+def format_docs(docs):
+    """
+    Description: Removes junk chunks, keeps the first RETRIEVER_TOP_K clean
+        ones, and joins them into one text block for the prompt.
+    Inputs: docs (list of Document objects). Reads global config.RETRIEVER_TOP_K,
+        CHUNK_SEPARATOR.
+    Outputs: returns a single string.
+    Dependencies: calls _get_source(), _is_junk_chunk(), _format_one_chunk().
+    Utilities: called by build_rag_chain().
+    """
+    clean_chunks = []
+    for doc in docs:
+        source = _get_source(doc)
+        if _is_junk_chunk(doc.page_content, source):
+            continue
+        clean_chunks.append(_format_one_chunk(doc.page_content, source))
+        if len(clean_chunks) >= config.RETRIEVER_TOP_K:
+            break
+    return CHUNK_SEPARATOR.join(clean_chunks)
 
 def format_docs(docs):
     """
@@ -93,8 +160,8 @@ def _build_retriever_from_existing_store():
         embedding=embeddings,
     )
     return vector_db.as_retriever(
-        search_type="similarity", 
-        search_kwargs={"k": 250}
+        search_type="similarity",
+        search_kwargs={"k": config.RETRIEVER_FETCH_K},
     )
 def _build_llm():
     """

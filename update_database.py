@@ -12,7 +12,7 @@ def update_database():
     Description: Scrapes the target website, chunks the text, and uploads
         it to the vector database. This is the main entry point for the
         `update_database.py` script.
-    Inputs: none. Reads global config.APP_ENV, config.CACHE_DIR.
+    Inputs: none. No globals read directly.
     Outputs: returns a retriever object, or None if ingestion was skipped.
     Dependencies: calls backend.scraper.scrape_target_pages(),
         backend.vector_store.initialize_vector_db().

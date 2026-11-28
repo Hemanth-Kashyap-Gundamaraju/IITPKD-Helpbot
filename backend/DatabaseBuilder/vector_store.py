@@ -4,33 +4,68 @@ import time
 from backend.utils.embeddings_utils import get_embeddings
 from backend.utils.chunking_utils import chunk_documents
 from backend.utils.pinecone_index_utils import get_or_create_index
+from backend.utils.batching_utils import split_into_batches
+
+BATCH_PROGRESS_MESSAGE = "Uploading batch {number}/{total}..."
+BATCH_PAUSE_MESSAGE = "Pausing for {seconds}s to respect Google GenAI rate limits..."
+
+
+def _is_last_batch(batch_number, total_batches):
+    """
+    Description: Checks if we are on the final batch (no pause needed after it).
+    Inputs: batch_number (int, starts at 1), total_batches (int).
+    Outputs: returns True/False.
+    Utilities: called by _build_vector_db().
+    """
+    return batch_number == total_batches
+
+
+def _pause_between_batches():
+    """
+    Description: Waits so we do not hit the embedding API rate limit.
+    Inputs: none. Reads globals config.INGESTION_BATCH_PAUSE,
+        BATCH_PAUSE_MESSAGE.
+    Outputs: no return value.
+    Utilities: called by _build_vector_db().
+    """
+    print(BATCH_PAUSE_MESSAGE.format(seconds=config.INGESTION_BATCH_PAUSE))
+    time.sleep(config.INGESTION_BATCH_PAUSE)
+
+
+def _upload_one_batch(vector_store, batch, batch_number, total_batches):
+    """
+    Description: Uploads one batch of chunks and prints progress.
+    Inputs: vector_store, batch (list of chunks), batch_number (int),
+        total_batches (int). Reads global BATCH_PROGRESS_MESSAGE.
+    Outputs: no return value.
+    Utilities: called by _build_vector_db().
+    """
+    print(BATCH_PROGRESS_MESSAGE.format(number=batch_number, total=total_batches))
+    vector_store.add_documents(batch)
 
 
 def _build_vector_db(chunks, embeddings):
     """
-    Description: Builds (or connects to) the Pinecone index and uploads
-        every chunk in one call - Pinecone's own client handles batching
-        server-side, so no manual batch loop is needed here.
-    Inputs: chunks (full list of chunked Documents), embeddings (the
-        embeddings model to use). Reads global config.PINECONE_INDEX_NAME.
-    Outputs: returns the PineconeVectorStore object. No globals changed.
-    Dependencies: uses langchain_pinecone.PineconeVectorStore.
+    Description: Connects to the Pinecone index and uploads the chunks in
+        small batches, pausing between batches for the rate limit.
+    Inputs: chunks (list), embeddings (embeddings model). Reads global
+        config.INGESTION_BATCH_SIZE.
+    Outputs: returns the PineconeVectorStore object.
+    Dependencies: calls get_or_create_index(), split_into_batches(),
+        _upload_one_batch(), _is_last_batch(), _pause_between_batches().
     Utilities: called by initialize_vector_db().
     """
     index_name = get_or_create_index(embeddings)
     vector_store = PineconeVectorStore(index_name=index_name, embedding=embeddings)
-    
-    batch_size = 50
-    for i in range(0, len(chunks), batch_size):
-        batch = chunks[i:i+batch_size]
-        print(f"Uploading batch {i//batch_size + 1}/{(len(chunks) + batch_size - 1)//batch_size}...")
-        vector_store.add_documents(batch)
-        if i + batch_size < len(chunks):
-            print("Pausing for 65s to respect Google GenAI 100-req/min free tier rate limits...")
-            time.sleep(65)
-            
-    return vector_store
 
+    batches = split_into_batches(chunks, config.INGESTION_BATCH_SIZE)
+    total_batches = len(batches)
+    for batch_number, batch in enumerate(batches, start=1):
+        _upload_one_batch(vector_store, batch, batch_number, total_batches)
+        if not _is_last_batch(batch_number, total_batches):
+            _pause_between_batches()
+
+    return vector_store
 
 def initialize_vector_db(documents):
     """
