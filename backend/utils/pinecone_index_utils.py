@@ -98,3 +98,18 @@ def get_or_create_index(embeddings):
     )
     _wait_until_index_ready(client, preferred_name)
     return preferred_name
+def clear_index(index_name):
+    """
+    Description: Deletes EVERY vector in one Pinecone index (the index
+        itself stays). Used once to remove old duplicate chunks.
+    Inputs: index_name (string). Reads global config.PINECONE_API_KEY.
+    Outputs: no return value. Prints a message if the index was already empty.
+    Dependencies: uses pinecone.Pinecone.
+    Utilities: called by reset_index.py.
+    """
+    client = Pinecone(api_key=config.PINECONE_API_KEY)
+    index = client.Index(index_name)
+    try:
+        index.delete(delete_all=True)
+    except Exception as error:
+        print(f"Nothing to delete (index may already be empty): {error}")

@@ -3,6 +3,7 @@ import os
 import time
 from pathlib import Path
 from dotenv import load_dotenv
+from backend.utils.chunk_id_utils import build_chunk_ids
 
 # Load env variables so API keys are present
 load_dotenv(dotenv_path=Path(__file__).resolve().parent / ".env")
@@ -32,7 +33,7 @@ def ingest_pdf(pdf_path_or_url):
     vector_store = PineconeVectorStore(index_name=index_name, embedding=embeddings)
 
     print("Uploading PDF pages to Pinecone...")
-    vector_store.add_documents(documents)
+    vector_store.add_documents(documents, ids=build_chunk_ids(documents))
     print("PDF successfully ingested! The bot now knows the bus timings.")
 
 if __name__ == "__main__":
