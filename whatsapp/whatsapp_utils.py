@@ -1,49 +1,69 @@
+import hashlib
+import hmac
+import re
+from typing import List
+
 import config
-def build_whatsapp_send_url(phone_number_id):
-    """
-    Description: Builds the Meta Graph API URL for sending a WhatsApp
-        message to one phone number. Pure string-building, no network
-        call - split out so send_text() only has to worry about actually
-        sending, not building the pieces.
-    Inputs: phone_number_id (string). Reads global config.WHATSAPP_GRAPH_BASE_URL,
-        config.WHATSAPP_GRAPH_API_VERSION.
-    Outputs: returns a URL string. No globals changed.
-    Dependencies: none.
-    Utilities: called by WhatsAppSender.send_text().
-    """
-    return (
-        f"{config.WHATSAPP_GRAPH_BASE_URL}/{config.WHATSAPP_GRAPH_API_VERSION}"
-        f"/{phone_number_id}/messages"
-    )
 
 
-def build_whatsapp_headers(token):
-    """
-    Description: Builds the auth headers needed for a Meta Graph API call.
-    Inputs: token (WhatsApp API bearer token). No globals read.
-    Outputs: returns a dict. No globals changed.
-    Dependencies: none.
-    Utilities: called by WhatsAppSender.send_text().
-    """
+def build_whatsapp_send_url(phone_number_id: str) -> str:
+    return f"{config.WHATSAPP_GRAPH_BASE_URL}/{config.WHATSAPP_GRAPH_API_VERSION}/{phone_number_id}/messages"
+
+
+def build_whatsapp_headers(token: str) -> dict:
     return {
         "Authorization": f"Bearer {token}",
         "Content-Type": "application/json",
     }
 
 
-def build_whatsapp_payload(to, text):
-    """
-    Description: Builds the JSON body Meta expects for a plain text
-        WhatsApp message.
-    Inputs: to (recipient phone number), text (message body). Reads
-        global config.WHATSAPP_MESSAGE_TYPE.
-    Outputs: returns a dict. No globals changed.
-    Dependencies: none.
-    Utilities: called by WhatsAppSender.send_text().
-    """
+def build_whatsapp_payload(to: str, text: str) -> dict:
     return {
         "messaging_product": "whatsapp",
         "to": to,
         "type": config.WHATSAPP_MESSAGE_TYPE,
         "text": {"body": text},
     }
+
+
+def format_for_whatsapp(text: str) -> str:
+    """Adapts standard Markdown output to WhatsApp formatting conventions."""
+    formatted = re.sub(r"\*\*(.+?)\*\*", r"*\1*", text)
+    formatted = re.sub(r"^#{1,6}\s+(.+)$", r"*\1*", formatted, flags=re.MULTILINE)
+    formatted = re.sub(r"\[([^\]]+)\]\((https?://[^)]+)\)", r"\1 (\2)", formatted)
+    return formatted.strip()
+
+
+def split_whatsapp_message(text: str, max_length: int = 3800) -> List[str]:
+    """Splits responses exceeding WhatsApp's 4096-character limit cleanly at line boundaries."""
+    if len(text) <= max_length:
+        return [text]
+
+    chunks: List[str] = []
+    remaining = text.strip()
+    while len(remaining) > max_length:
+        split_at = remaining.rfind("\n", 0, max_length)
+        if split_at <= 0:
+            split_at = remaining.rfind(" ", 0, max_length)
+        if split_at <= 0:
+            split_at = max_length
+        chunks.append(remaining[:split_at].strip())
+        remaining = remaining[split_at:].strip()
+
+    if remaining:
+        chunks.append(remaining)
+    return chunks
+
+
+def verify_webhook_signature(raw_body: bytes, signature_header: str, app_secret: str) -> bool:
+    """Validates Meta X-Hub-Signature-256 HMAC header against app secret."""
+    if not app_secret:
+        return True
+    if not signature_header or not signature_header.startswith("sha256="):
+        return False
+    expected_sig = "sha256=" + hmac.new(
+        app_secret.encode("utf-8"),
+        raw_body,
+        hashlib.sha256,
+    ).hexdigest()
+    return hmac.compare_digest(expected_sig, signature_header)

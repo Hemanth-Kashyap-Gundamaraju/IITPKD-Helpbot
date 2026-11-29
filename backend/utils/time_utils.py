@@ -22,6 +22,11 @@ def format_institute_time(moment):
     return moment.astimezone(INSTITUTE_TIMEZONE).strftime(TIME_FORMAT)
 
 
+def get_institute_now() -> datetime:
+    """Returns the current datetime converted to the institute's local timezone (IST)."""
+    return datetime.now(timezone.utc).astimezone(INSTITUTE_TIMEZONE)
+
+
 def get_current_time():
     """
     Description: Returns the institute's current local time as a string,
@@ -29,6 +34,6 @@ def get_current_time():
     Inputs: none.
     Outputs: returns a string.
     Dependencies: calls format_institute_time().
-    Utilities: called by backend.chain_builder.build_rag_chain().
+    Utilities: called by backend.chain_builder and bus schedule resolver.
     """
     return format_institute_time(datetime.now(timezone.utc))

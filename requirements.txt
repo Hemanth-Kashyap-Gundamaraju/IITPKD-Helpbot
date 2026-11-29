@@ -1,6 +1,7 @@
 fastapi
 uvicorn[standard]
 pydantic
+numpy
 requests
 langchain-pinecone
 pinecone
@@ -9,6 +10,7 @@ google-generativeai
 langchain
 langchain-community
 langchain-text-splitters
+langchain-groq
 python-dotenv
 pytest
 bs4

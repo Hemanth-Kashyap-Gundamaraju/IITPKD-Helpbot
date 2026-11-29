@@ -1,101 +1,211 @@
-from fastapi import FastAPI, Request
-from fastapi.responses import PlainTextResponse
-from pydantic import BaseModel
-from backend import chain_builder
-from backend.service_factory import build_query_service
-from backend.query_service import PLATFORM_WHATSAPP, PLATFORM_CHAT_API
-from backend.utils.analytics import get_query_logger
-from whatsapp.whatsapp_sender import WhatsAppSender, extract_incoming_text_message
-import config
+import json
+import threading
 from typing import Optional
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
+from pydantic import BaseModel
+
+import config
+from backend.chain_builder import get_corpus_size
+from backend.pipeline import HelpbotPipeline
+from backend.utils.analytics import get_query_logger
+from backend.utils.cache_utils import get_response_cache
+from backend.utils.rate_limiter import SlidingWindowRateLimiter
+from whatsapp.whatsapp_sender import WhatsAppSender, extract_incoming_text_message
+from whatsapp.whatsapp_utils import verify_webhook_signature
+
+app = FastAPI(title="IITPKD Helpbot API", version="1.0.0")
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+FRONTEND_INDEX = config.PROJECT_ROOT / "frontend" / "index.html"
+
+_pipeline: Optional[HelpbotPipeline] = None
+_pipeline_lock = threading.Lock()
+
+rate_limiter = SlidingWindowRateLimiter(
+    max_requests=config.RATE_LIMIT_MAX_REQUESTS,
+    window_seconds=config.RATE_LIMIT_WINDOW_SECONDS,
+)
+whatsapp_sender = WhatsAppSender(config.WHATSAPP_TOKEN, config.WHATSAPP_PHONE_NUMBER_ID)
+
+
+def get_pipeline() -> HelpbotPipeline:
+    """Lazily initializes the shared HelpbotPipeline so module import stays network-free."""
+    global _pipeline
+    if _pipeline is None:
+        with _pipeline_lock:
+            if _pipeline is None:
+                _pipeline = HelpbotPipeline()
+    return _pipeline
+
 
 class ChatRequest(BaseModel):
     message: str
-    session_id: Optional[str] = None   # the caller makes up a random id and keeps sending it
+    session_id: Optional[str] = "web_default"
+    force_web: bool = False
 
-app = FastAPI()
 
-query_logger = get_query_logger()
-VERIFY_TOKEN = config.WHATSAPP_VERIFY_TOKEN
+class FeedbackRequest(BaseModel):
+    query_id: Optional[int] = None
+    rating: int
+    comment: str = ""
+    platform: str = "web"
 
-query_service = build_query_service(chain_builder.build_rag_chain())
-whatsapp_sender = WhatsAppSender(config.WHATSAPP_TOKEN, config.WHATSAPP_PHONE_NUMBER_ID)
+
+class SessionClearRequest(BaseModel):
+    session_id: str = "web_default"
+
+
+@app.get("/")
+async def serve_frontend():
+    if FRONTEND_INDEX.exists():
+        return FileResponse(FRONTEND_INDEX)
+    return JSONResponse({"status": "ok", "message": "IITPKD Helpbot API running"})
+
+
+@app.get("/health")
+async def health_check():
+    cache_stats = _pipeline.cache.stats() if _pipeline else get_response_cache().stats()
+    return {
+        "status": "ok",
+        "llm_model": config.LLM_MODEL_NAME,
+        "corpus_chunks": get_corpus_size(),
+        "cache": cache_stats,
+        "whatsapp_configured": whatsapp_sender.is_configured,
+    }
+
 
 @app.get("/webhook")
 async def verify_webhook(request: Request):
-    """
-    Description: Handles Meta's webhook verification handshake - Meta calls
-        this once when the webhook URL is first configured, to confirm we
-        own it.
-    Inputs: request (FastAPI Request - its query params are read). Reads
-        global VERIFY_TOKEN.
-    Outputs: returns the challenge string (200) on success, or
-        "Verification failed" (403) otherwise.
-    Dependencies: none.
-    Utilities: registered as the GET /webhook FastAPI route.
-    """
+    """Handles Meta's WhatsApp webhook verification handshake."""
     mode = request.query_params.get("hub.mode")
     token = request.query_params.get("hub.verify_token")
     challenge = request.query_params.get("hub.challenge")
 
-    if mode == "subscribe" and token == VERIFY_TOKEN:
-        return PlainTextResponse(challenge, status_code=200)
+    if mode == "subscribe" and config.WHATSAPP_VERIFY_TOKEN and token == config.WHATSAPP_VERIFY_TOKEN:
+        return PlainTextResponse(challenge or "", status_code=200)
     return PlainTextResponse("Verification failed", status_code=403)
 
 
 @app.post("/webhook")
 async def whatsapp_webhook(request: Request):
-    """
-    Description: Handles an incoming WhatsApp message - answers it using
-        the RAG chain and sends the reply back. Always returns a success
-        status to Meta (even on internal errors) so Meta doesn't keep
-        retrying the same webhook delivery. Runs async end-to-end: the
-        LLM call and the WhatsApp send both happen with `await`, so this
-        request doesn't block other incoming webhook calls while it waits.
-    Inputs: request (FastAPI Request - its JSON body is read). Reads
-        global rag_chain, _whatsapp_sender.
-    Outputs: returns a dict (FastAPI turns it into JSON automatically).
-    Dependencies: calls _extract_incoming_text_message(), rag_chain.ainvoke(),
-        clean_llm_response(), _whatsapp_sender.send_text().
-    Utilities: registered as the POST /webhook FastAPI route.
-    """
+    """Handles incoming WhatsApp messages with signature verification, rate limiting, and HelpbotPipeline."""
+    raw_body = await request.body()
+    sig_header = request.headers.get("X-Hub-Signature-256", "")
+    if not verify_webhook_signature(raw_body, sig_header, config.WHATSAPP_APP_SECRET):
+        raise HTTPException(status_code=403, detail="Invalid webhook signature")
+
     try:
-        body = await request.json()
+        body = json.loads(raw_body.decode("utf-8"))
         incoming = extract_incoming_text_message(body)
         if incoming is None:
             return {"status": "success"}
 
         message_body, sender_phone = incoming
-        # /chat: the session id comes from the caller (None = no memory)
-        result = await query_service.answer_question_async(payload.message, PLATFORM_CHAT_API, payload.session_id)
-        await whatsapp_sender.send_text(sender_phone, result.answer)
-        return {"status": "success"}
+        allowed, _, retry_after = rate_limiter.check(f"wa:{sender_phone}")
+        if not allowed:
+            await whatsapp_sender.send_text(
+                sender_phone,
+                f"Rate limit reached. Please try again in {retry_after} seconds.",
+            )
+            return {"status": "rate_limited"}
+
+        pipe = get_pipeline()
+        result = await pipe.arun(
+            message_body,
+            session_id=f"wa:{sender_phone}",
+            platform="whatsapp",
+        )
+        reply_text = result["answer"]
+        if result["sources"]:
+            reply_text += "\n\nSources:\n" + "\n".join(result["sources"][:3])
+        await whatsapp_sender.send_text(sender_phone, reply_text)
+        return {"status": "success", "cached": result["cached"]}
     except Exception as e:
-        print(f"Error handling webhook payload: {e}")
+        print(f"[ERROR] Webhook processing failed: {e}")
         return {"status": "ignored"}
 
 
 @app.post("/chat")
-async def call_chat_loop(payload: ChatRequest):
+async def chat_endpoint(payload: ChatRequest, request: Request):
+    """Processes web/API chat queries through HelpbotPipeline with session memory and rate limiting."""
+    msg = payload.message.strip()
+    if not msg:
+        raise HTTPException(status_code=400, detail="Message cannot be empty")
+
+    client_host = request.client.host if request.client else "unknown"
+    session_id = payload.session_id or "web_default"
+    rate_key = f"web:{payload.session_id or client_host}"
+    allowed, remaining, retry_after = rate_limiter.check(rate_key)
+    if not allowed:
+        raise HTTPException(
+            status_code=429,
+            detail=f"Rate limit exceeded. Retry in {retry_after}s.",
+        )
+
     try:
-        result = await query_service.answer_question_async(payload.message, PLATFORM_CHAT_API)
-        return {"status": "success", "answer": result.answer, "cached": result.cache_hit}
+        pipe = get_pipeline()
+        result = await pipe.arun(
+            msg,
+            session_id=session_id,
+            platform="web",
+            force_web=payload.force_web,
+        )
+        return {
+            "status": "success",
+            "remaining_quota": remaining,
+            **result,
+        }
     except Exception as e:
-        print(f"Error handling chat request: {e}")
-        return {"status": "error", "message": str(e)}
-class ChatRequest(BaseModel):
-    message: str
+        return JSONResponse(
+            status_code=500,
+            content={"status": "error", "message": str(e)},
+        )
+
+
+@app.post("/feedback")
+async def submit_feedback(payload: FeedbackRequest):
+    logger = _pipeline.logger if _pipeline else get_query_logger()
+    logger.log_feedback(
+        query_id=payload.query_id,
+        rating=payload.rating,
+        comment=payload.comment,
+        platform=payload.platform,
+    )
+    return {"status": "success"}
+
+
+@app.post("/session/clear")
+async def clear_session(payload: SessionClearRequest):
+    if _pipeline is not None:
+        _pipeline.memory.clear_session(payload.session_id)
+    return {"status": "success"}
+
+
+@app.post("/cache/clear")
+async def clear_cache():
+    cache = _pipeline.cache if _pipeline else get_response_cache()
+    cache.clear()
+    return {"status": "success"}
 
 
 @app.get("/analytics")
 async def get_analytics():
-    """
-    Description: Returns basic analytics stats and recent queries.
-    """
-    stats = query_logger.get_stats()
-    recent = query_logger.get_recent_queries(limit=10)
+    logger = _pipeline.logger if _pipeline else get_query_logger()
+    cache = _pipeline.cache if _pipeline else get_response_cache()
     return {
         "status": "success",
-        "stats": stats,
-        "recent_queries": recent
+        "stats": logger.get_stats(),
+        "cache_stats": cache.stats(),
+        "corpus_chunks": get_corpus_size(),
+        "recent_queries": logger.get_recent_queries(limit=15),
     }

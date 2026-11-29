@@ -23,7 +23,7 @@ def _get_source(chunk):
 
 
 def _hash_text(text):
-   """
+    """
     Description: Turns any text into a short fixed code. The same text
         always gives the same code, and a changed text gives a new code.
     Inputs: text (string). Reads global ID_HASH_LENGTH.
