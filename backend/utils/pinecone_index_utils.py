@@ -1,5 +1,6 @@
 import time
 from pinecone import Pinecone, ServerlessSpec
+from backend.utils.chunk_id_utils import CONTENT_HASH_KEY
 import config
 
 # ---------------------------------------------------------------------------
@@ -113,3 +114,21 @@ def clear_index(index_name):
         index.delete(delete_all=True)
     except Exception as error:
         print(f"Nothing to delete (index may already be empty): {error}")
+def fetch_stored_hashes(index_name, ids):
+    """
+    Description: Asks Pinecone for the saved content code of each chunk id.
+        This does not use the embedding API, so it costs no Gemini quota.
+    Inputs: index_name (string), ids (list of strings). Reads globals
+        config.PINECONE_API_KEY, CONTENT_HASH_KEY.
+    Outputs: returns a dict {chunk_id: saved code or None}. Ids that are
+        not in Pinecone are not in the dict. A chunk stored without a
+        code (an older upload) gives None.
+    Dependencies: uses pinecone.Pinecone.
+    Utilities: called by backend.DatabaseBuilder.vector_store._keep_changed().
+    """
+    client = Pinecone(api_key=config.PINECONE_API_KEY)
+    response = client.Index(index_name).fetch(ids=list(ids))
+    return {
+        chunk_id: (vector.metadata or {}).get(CONTENT_HASH_KEY)
+        for chunk_id, vector in response.vectors.items()
+    }

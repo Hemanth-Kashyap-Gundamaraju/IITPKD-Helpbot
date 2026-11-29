@@ -5,6 +5,7 @@ load_dotenv(dotenv_path=Path(__file__).resolve().parent / ".env")
 
 from backend.DatabaseBuilder.Webscraping import scraper
 from backend.DatabaseBuilder import vector_store
+from backend.DatabaseBuilder.vector_store import QuotaExhaustedError
 
 
 def update_database():
@@ -31,8 +32,11 @@ def update_database():
     print(
         f"Scraped {len(documents)} documents. Chunking and uploading to vector database..."
     )
-    retriever = vector_store.initialize_vector_db(documents)
-
+    try:
+        retriever = vector_store.initialize_vector_db(documents)
+    except QuotaExhaustedError as error:
+        print(error)
+        return None
     if retriever is None:
         print("Error: Vector ingestion failed or was skipped.")
     else:

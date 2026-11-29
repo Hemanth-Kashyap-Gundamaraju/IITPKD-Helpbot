@@ -72,7 +72,6 @@ EMBEDDING_MODEL_NAME = os.getenv("EMBEDDING_MODEL_NAME", "models/gemini-embeddin
 # (Gemini free tier allows about 100 requests per minute).
 INGESTION_BATCH_SIZE = int(os.getenv("INGESTION_BATCH_SIZE", "50"))
 INGESTION_BATCH_PAUSE = int(os.getenv("INGESTION_BATCH_PAUSE", "65"))
-
 # ---------------------------------------------------------------------------
 # LLM settings (Gemini)
 # ---------------------------------------------------------------------------
