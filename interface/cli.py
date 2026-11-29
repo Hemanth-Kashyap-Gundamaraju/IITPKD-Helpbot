@@ -1,21 +1,31 @@
 import sys
 import time
 import threading
-from backend import query_service
 from backend.query_service import PLATFORM_CLI
-from backend.utils.response_utils import clean_llm_response
-from backend.utils.cache_utils import get_response_cache
-from backend.utils.analytics import get_query_logger
-from backend.utils.escalation import get_escalation_handler
 
+# ---------------------------------------------------------------------------
+# GLOBAL SETTINGS
+# ---------------------------------------------------------------------------
 CLI_SESSION_ID = "cli-session"   # one terminal window = one conversation
+
+EXIT_WORDS = ("exit", "quit")
+WELCOME_MESSAGE = "\n--- IIT Palakkad Helpbot (terminal) ---"
+EXIT_HINT_MESSAGE = "Type 'exit' or 'quit' to stop."
+GOODBYE_MESSAGE = "Shutting down chatbot. Goodbye!"
+PROMPT_TEXT = "\nYour Question: "
+ANSWER_TEMPLATE = "Answer: {answer}"
+ERROR_TEMPLATE = "\nAn execution error occurred: {error}"
+
+TICK_TEMPLATE = "\rThinking... [{seconds}s]"
+TICK_INTERVAL_SECONDS = 1
+CLEAR_LINE_WIDTH = 30
+
+
 class LoadingIndicator:
     """
     Description: Shows a live ticking "Thinking... [Ns]" counter on the
         terminal while a slow network call runs in the background. Groups
-        together the thread and its stop-signal (the same two pieces of
-        data that used to be passed around loose between functions) as
-        attributes on one object.
+        together the thread and its stop-signal as attributes on one object.
     Inputs (constructor): none.
     Utilities: used by execute_query_with_loading().
     """
@@ -28,7 +38,8 @@ class LoadingIndicator:
         """
         Description: The background loop that actually prints the ticking
             counter, once per second, until told to stop.
-        Inputs: none. Reads self._stop_event.
+        Inputs: none. Reads self._stop_event and globals TICK_TEMPLATE,
+            TICK_INTERVAL_SECONDS, CLEAR_LINE_WIDTH.
         Outputs: no return value. Writes to stdout as a side effect.
         Dependencies: none.
         Utilities: run as the target of self._thread (started by start()).
@@ -36,10 +47,10 @@ class LoadingIndicator:
         start_time = time.time()
         while not self._stop_event.is_set():
             elapsed = int(time.time() - start_time)
-            sys.stdout.write(f"\rThinking... [{elapsed}s]")
+            sys.stdout.write(TICK_TEMPLATE.format(seconds=elapsed))
             sys.stdout.flush()
-            self._stop_event.wait(1)   # instead of time.sleep(1); wakes up instantly on stop()
-        sys.stdout.write("\r" + " " * 30 + "\r")
+            self._stop_event.wait(TICK_INTERVAL_SECONDS)   # wakes up instantly on stop()
+        sys.stdout.write("\r" + " " * CLEAR_LINE_WIDTH + "\r")
         sys.stdout.flush()
 
     def start(self):
@@ -67,47 +78,93 @@ class LoadingIndicator:
             self._thread.join()
 
 
-def execute_query_with_loading(rag_chain, user_question):
+def _is_exit_command(user_question):
     """
-    Description: Runs one question through the RAG chain while showing a
-        loading indicator, then prints the cleaned answer. Handles errors
-        so one bad query doesn't crash the whole chat loop.
-    Inputs: rag_chain (the LangChain runnable), user_question (string).
-        No globals read.
+    Description: Checks if the user typed a word that means "stop the chat".
+    Inputs: user_question (string). Reads global EXIT_WORDS.
+    Outputs: returns True/False.
+    Dependencies: none.
+    Utilities: called by run_chat_loop().
+    """
+    return user_question.strip().lower() in EXIT_WORDS
+
+
+def _is_empty(user_question):
+    """
+    Description: Checks if the user typed nothing (or only spaces).
+    Inputs: user_question (string).
+    Outputs: returns True/False.
+    Dependencies: none.
+    Utilities: called by run_chat_loop().
+    """
+    return not user_question.strip()
+
+
+def _print_answer(result):
+    """
+    Description: Prints the answer of one question.
+    Inputs: result (QueryResult). Reads global ANSWER_TEMPLATE.
+    Outputs: no return value. Prints to the terminal.
+    Dependencies: none.
+    Utilities: called by execute_query_with_loading().
+    """
+    print(ANSWER_TEMPLATE.format(answer=result.answer))
+
+
+def _print_error(error):
+    """
+    Description: Prints a friendly error line instead of crashing the chat.
+    Inputs: error (an exception). Reads global ERROR_TEMPLATE.
+    Outputs: no return value. Prints to the terminal.
+    Dependencies: none.
+    Utilities: called by execute_query_with_loading().
+    """
+    print(ERROR_TEMPLATE.format(error=error))
+
+
+def execute_query_with_loading(query_service, user_question):
+    """
+    Description: Sends one question to the QueryService while showing a
+        loading indicator, then prints the answer. Handles errors so one
+        bad query doesn't crash the whole chat loop.
+    Inputs: query_service (QueryService), user_question (string). Reads
+        globals PLATFORM_CLI, CLI_SESSION_ID.
     Outputs: no return value. Prints the answer (or an error) to stdout.
-    Dependencies: calls LoadingIndicator, clean_llm_response(); calls
-        rag_chain.invoke().
+    Dependencies: calls LoadingIndicator, _print_answer(), _print_error();
+        calls query_service.answer_question().
     Utilities: called by run_chat_loop().
     """
     indicator = LoadingIndicator()
+    indicator.start()
     try:
-        indicator.start()
         result = query_service.answer_question(user_question, PLATFORM_CLI, CLI_SESSION_ID)
+    except Exception as error:
         indicator.stop()
-        print(f"Answer: {result.answer}")
-    except Exception as e:
-        indicator.stop()
-        print(f"\nAn execution error occurred: {e}")
+        _print_error(error)
+        return
+    indicator.stop()
+    _print_answer(result)
 
-def run_chat_loop(rag_chain):
+
+def run_chat_loop(query_service):
     """
     Description: Runs the terminal shell loop that reads user questions and
         answers them, until the user types 'exit' or 'quit'.
-    Inputs: rag_chain (the LangChain runnable). No globals read.
+    Inputs: query_service (QueryService). Reads globals WELCOME_MESSAGE,
+        EXIT_HINT_MESSAGE, PROMPT_TEXT, GOODBYE_MESSAGE.
     Outputs: no return value. Runs until the user exits.
-    Dependencies: calls execute_query_with_loading().
+    Dependencies: calls _is_exit_command(), _is_empty(),
+        execute_query_with_loading().
     Utilities: called by main.py.
     """
-    print("\n--- Targeted Website Chatbot Initialized (Modular Architecture) ---")
-    print("Type 'exit' or 'quit' to stop.")
+    print(WELCOME_MESSAGE)
+    print(EXIT_HINT_MESSAGE)
 
     while True:
-        user_question = input("\nYour Question: ")
-        if user_question.lower() in ["exit", "quit"]:
-            print("Shutting down chatbot. Goodbye!")
+        user_question = input(PROMPT_TEXT)
+        if _is_exit_command(user_question):
+            print(GOODBYE_MESSAGE)
             break
-
-        if not user_question.strip():
+        if _is_empty(user_question):
             continue
-
-        execute_query_with_loading(rag_chain, user_question)
+        execute_query_with_loading(query_service, user_question)

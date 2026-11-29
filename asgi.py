@@ -15,6 +15,7 @@ class ChatRequest(BaseModel):
 
 app = FastAPI()
 
+query_logger = get_query_logger()
 VERIFY_TOKEN = config.WHATSAPP_VERIFY_TOKEN
 
 query_service = build_query_service(chain_builder.build_rag_chain())

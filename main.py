@@ -1,44 +1,36 @@
 from pathlib import Path
 from dotenv import load_dotenv
-import backend.chain_builder as chain_builder
-import interface.cli as cli
 
 load_dotenv(dotenv_path=Path(__file__).resolve().parent / ".env")
-# ---------------------------------------------------------------------------
-# GLOBAL SETTINGS
-# ---------------------------------------------------------------------------
-# Pass "--refresh" as a command line flag when you actually want to
-# re-scrape the website and re-embed everything from scratch.
-# Example: python main.py --refresh
-FORCE_REFRESH_FLAG = "--refresh"
+
+import backend.chain_builder as chain_builder
+import interface.cli as cli
+from backend.service_factory import build_query_service
 
 
-def _build_chain():
+def _build_service():
     """
-    Description: Loads the existing Pinecone-backed vector store without
-        re-embedding anything.
-    Inputs: none. No globals read directly.
-    Outputs: returns a RAG chain (LangChain runnable). No globals changed.
-    Dependencies: calls backend.chain_builder.build_rag_chain() with no
-        retriever so it can connect to Pinecone.
+    Description: Builds the RAG chain from the existing Pinecone index and
+        wraps it in the QueryService.
+    Inputs: none.
+    Outputs: returns a QueryService.
+    Dependencies: calls chain_builder.build_rag_chain(),
+        build_query_service().
     Utilities: called by main().
     """
-    return chain_builder.build_rag_chain(retriever=None)
+    rag_chain = chain_builder.build_rag_chain(retriever=None)
+    return build_query_service(rag_chain)
 
 
 def main():
     """
-    Description: Main orchestration entry point that builds the RAG chain
-        from the configured vector store and hands off to the CLI chat loop.
-    Inputs: none. No globals read directly (its dependencies do).
+    Description: Builds the service and hands off to the terminal chat loop.
+    Inputs: none.
     Outputs: no return value.
-    Dependencies: calls _build_chain(), interface.cli.run_chat_loop().
-    Utilities: called by the `if __name__ == "__main__"` block below (i.e.
-        this is the script's own entry point when run directly).
+    Dependencies: calls _build_service(), interface.cli.run_chat_loop().
+    Utilities: called by the `if __name__ == "__main__"` block below.
     """
-
-    rag_chain = _build_chain()
-    cli.run_chat_loop(rag_chain)
+    cli.run_chat_loop(_build_service())
 
 
 if __name__ == "__main__":
