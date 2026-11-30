@@ -31,10 +31,6 @@ STATIC_ROUTE_NAME = "static"
 
 app = FastAPI(title="IITPKD Helpbot API", version="1.0.0")
 
-
-
-(app)
-
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],

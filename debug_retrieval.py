@@ -1,3 +1,4 @@
+import sys
 from pathlib import Path
 from dotenv import load_dotenv
 
@@ -6,6 +7,7 @@ load_dotenv(dotenv_path=Path(__file__).resolve().parent / ".env")
 from pinecone import Pinecone
 import config
 from backend import chain_builder
+from backend.utils.reranker import is_boilerplate
 
 # ---------------------------------------------------------------------------
 # GLOBAL SETTINGS
@@ -35,47 +37,42 @@ def _print_indexes():
 def _print_chunk(doc):
     """
     Description: Prints one retrieved chunk: where it came from, how many
-        new lines it has, whether the junk filter would drop it, and a
+        new lines it has, whether boilerplate/junk filters would drop it, and a
         short preview.
-    Inputs: doc (Document). Reads globals PREVIEW_CHARS.
-    Outputs: no return value. Prints to the terminal.
-    Dependencies: calls chain_builder._get_source(), chain_builder._is_junk_chunk().
-    Utilities: called by debug_retrieval().
     """
     source = chain_builder._get_source(doc)
     junk = chain_builder._is_junk_chunk(doc.page_content, source)
+    boilerplate = is_boilerplate(doc.page_content, source)
     new_lines = doc.page_content.count("\n")
     preview = doc.page_content[:PREVIEW_CHARS].replace("\n", " | ")
-    print(f"  junk={junk}  new_lines={new_lines}  source={source}")
+    print(f"  junk={junk}  boilerplate={boilerplate}  new_lines={new_lines}  source={source}")
     print(f"    {preview}")
 
 
-def debug_retrieval():
+def debug_retrieval(query: str = TEST_QUESTION):
     """
-    Description: Shows what is in Pinecone and what the search returns for
-        one test question, so we can see where the answer gets lost.
-    Inputs: none. Reads global TEST_QUESTION, CHUNKS_TO_SHOW.
-    Outputs: no return value. Prints to the terminal.
-    Dependencies: calls _print_indexes(), _print_chunk(),
-        chain_builder._build_retriever_from_existing_store(),
-        chain_builder.format_docs().
-    Utilities: run directly with `python debug_retrieval.py`.
+    Description: Inspects Pinecone index stats, raw dense retrieval, and full
+        Hybrid RAG (Dense + BM25 + RRF + MMR) output for a query.
     """
+    print(f"Query: {query}\n")
     print("Indexes BEFORE search:")
     _print_indexes()
 
     retriever = chain_builder._build_retriever_from_existing_store()
-    docs = retriever.invoke(TEST_QUESTION)
-    print(f"\nSearch returned {len(docs)} chunks. First {CHUNKS_TO_SHOW}:")
+    docs = retriever.invoke(query)
+    print(f"\nDense search returned {len(docs)} chunks. First {CHUNKS_TO_SHOW}:")
     for doc in docs[:CHUNKS_TO_SHOW]:
         _print_chunk(doc)
 
-    clean_text = chain_builder.format_docs(docs)
-    print(f"\nChunks left after the junk filter: {clean_text.count('Content:')}")
+    hybrid_docs = chain_builder.retrieve_hybrid_docs(query, retriever)
+    print(f"\nHybrid RAG (BM25 + Dense + RRF + MMR) selected {len(hybrid_docs)} chunks:")
+    for doc in hybrid_docs:
+        _print_chunk(doc)
 
     print("\nIndexes AFTER search (a new one here means an empty index was just created):")
     _print_indexes()
 
 
 if __name__ == "__main__":
-    debug_retrieval()
+    cli_query = " ".join(sys.argv[1:]).strip() if len(sys.argv) > 1 else TEST_QUESTION
+    debug_retrieval(cli_query)
