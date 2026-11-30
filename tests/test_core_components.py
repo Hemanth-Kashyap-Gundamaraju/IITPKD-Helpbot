@@ -108,6 +108,11 @@ def test_query_utils_expansion_and_split():
     )
     assert "Seshadri" in rewritten
 
+    from backend.utils.web_search import _normalize_web_query
+
+    norm_ex = _normalize_web_query("Who is the Ex-Director of IIT Palakkad")
+    assert "former founding director" in norm_ex.lower()
+
 
 def test_whatsapp_utils_formatting_splitting_and_signature():
     md = "### Bus Schedule\n**Nila to Sahyadri** — see [PDF](https://iitpkd.ac.in/bus.pdf)"
@@ -338,7 +343,9 @@ def test_merged_provider_routing_cutoff_guard_and_corpus_sync(monkeypatch, tmp_p
     cb.build_llm("gemini-3.1-flash-lite")
     cb.build_llm("openai/gpt-oss-120b")
     assert captured_calls[0][0] == "gemini"
+    assert captured_calls[0][1]["max_retries"] == 0
     assert captured_calls[1][0] == "groq"
+    assert HelpbotPipeline._extract_retry_delay(RuntimeError("429 GenerateRequestsPerDayPerProjectPerModel-FreeTier PerDay retry in 12h")) is None
 
     # 3. Pipeline refuses to cache truncated cutoff responses
     pipe = HelpbotPipeline(
@@ -366,3 +373,101 @@ def test_merged_provider_routing_cutoff_guard_and_corpus_sync(monkeypatch, tmp_p
     corpus_file = tmp_path / "data" / "chunks_corpus.json"
     assert corpus_file.exists()
     assert "Test campus notice 2026" in corpus_file.read_text(encoding="utf-8")
+
+
+def test_weak_retrieval_crag_rate_limit_retry_and_bm25_boilerplate_filter(monkeypatch, tmp_path):
+    # 1. LocalCorpusBM25 skips boilerplate HTML menu chunks while retaining real content
+    import json as _json
+
+    corpus_path = tmp_path / "corpus.json"
+    corpus_path.write_text(
+        _json.dumps([
+            {"page_content": "Home\nAbout\nEnglishहिन्दी\nAdmissions\nContact", "metadata": {"source": "https://iitpkd.ac.in/menu"}},
+            {"page_content": "Central Instrumentation Facility (CIF) houses XRD and SEM at Nila campus.", "metadata": {"source": "https://cif.iitpkd.ac.in"}},
+        ]),
+        encoding="utf-8",
+    )
+    bm25 = cb.LocalCorpusBM25(corpus_path)
+    assert bm25.size() == 1
+    assert "Central Instrumentation Facility" in bm25.search("CIF Nila campus", k=5)[0].page_content
+
+    monkeypatch.setattr(cb, "_corpus_bm25", bm25)
+
+    # 2. Weak retrieval coverage triggers auto-CRAG even if initial LLM guesses without fallback phrase
+    off_topic_doc = SimpleNamespace(
+        page_content="Amul Cafe serves snacks near Sangraha until 11 PM.",
+        metadata={"source": "https://iitpkd.ac.in/food"},
+    )
+
+    class GuessingOrCragLLM:
+        def invoke(self, prompt_text):
+            if "External Web Search Results" in str(prompt_text):
+                return SimpleNamespace(content="NIRF 2025 Engineering Rank of IIT Palakkad is 64.")
+            return SimpleNamespace(content="Amul Cafe is near Sangraha.")
+
+    weak_pipe = HelpbotPipeline(
+        retriever=FakeRetriever([off_topic_doc]),
+        llm=GuessingOrCragLLM(),
+        fallback_llm=GuessingOrCragLLM(),
+        cache=SemanticResponseCache(db_path=str(tmp_path / "weak_cache.db")),
+        logger=QueryLogger(db_path=str(tmp_path / "weak_ana.db")),
+        memory=SessionMemoryManager(),
+        web_search_fn=lambda q: [{"title": "NIRF 2025", "snippet": "Rank 64", "url": "https://www.nirfindia.org/2025"}],
+        enable_web_fallback=True,
+    )
+    weak_res = weak_pipe.run("What is the NIRF 2025 engineering ranking of IIT Palakkad?", session_id="s_weak", platform="test")
+    assert weak_res["crag_fallback"] is True
+    assert "64" in weak_res["answer"]
+
+    # Out-of-domain refusals must NOT trigger CRAG even when retrieved docs are unrelated
+    ood_pipe = HelpbotPipeline(
+        retriever=FakeRetriever([off_topic_doc]),
+        llm=FakeLLM("I only assist with IIT Palakkad-related queries."),
+        fallback_llm=FakeLLM("I only assist with IIT Palakkad-related queries."),
+        cache=SemanticResponseCache(db_path=str(tmp_path / "ood_cache.db")),
+        logger=QueryLogger(db_path=str(tmp_path / "ood_ana.db")),
+        memory=SessionMemoryManager(),
+        web_search_fn=lambda q: [{"title": "Should not run", "snippet": "X", "url": "https://example.com"}],
+        enable_web_fallback=True,
+    )
+    ood_res = ood_pipe.run("What is the tuition fee of IIT Bombay?", session_id="s_ood", platform="test")
+    assert ood_res["crag_fallback"] is False
+    assert ood_res["sources"] == []
+
+    # 3. _invoke_with_fallback retries transient 429 rate-limit errors cleanly without crashing
+    import time as _time
+
+    monkeypatch.setattr(_time, "sleep", lambda _: None)
+
+    class FailingPrimary:
+        def invoke(self, _):
+            raise RuntimeError("primary overloaded")
+
+    class FlakyFallback:
+        def __init__(self):
+            self.calls = 0
+
+        def invoke(self, _):
+            self.calls += 1
+            if self.calls == 1:
+                raise RuntimeError("Error code: 429 - rate_limit_exceeded. Please try again in 0.1s.")
+            return SimpleNamespace(content="Recovered after backoff.")
+
+    flaky_fb = FlakyFallback()
+    retry_pipe = HelpbotPipeline(
+        retriever=FakeRetriever([off_topic_doc]),
+        llm=FailingPrimary(),
+        fallback_llm=flaky_fb,
+        cache=SemanticResponseCache(db_path=str(tmp_path / "retry_cache.db")),
+        logger=QueryLogger(db_path=str(tmp_path / "retry_ana.db")),
+        memory=SessionMemoryManager(),
+        enable_web_fallback=False,
+    )
+    assert retry_pipe._invoke_with_fallback("prompt") == "Recovered after backoff."
+    assert flaky_fb.calls == 2
+
+    # 4. Acronym expansion covers cif/hpc/techin/bog
+    expanded = expand_institute_query("where is cif and bog")
+    assert "Central Instrumentation Facility" in expanded
+    assert "Board of Governors" in expanded
+

@@ -14,12 +14,14 @@ from backend.chain_builder import (
     retrieve_hybrid_docs,
 )
 from backend.utils.analytics import QueryLogger, get_query_logger
+from backend.utils.bm25 import STOPWORDS
 from backend.utils.bus_schedule import BUS_SCHEDULE_PDF_URL, resolve_bus_query
 from backend.utils.cache_utils import SemanticResponseCache, get_response_cache
 from backend.utils.embeddings_utils import get_embeddings
 from backend.utils.escalation import EscalationHandler, get_escalation_handler
 from backend.utils.memory import SessionMemoryManager, build_llm_summarizer
 from backend.utils.query_utils import contextualize_query, needs_contextual_rewrite
+from backend.utils.reranker import LOW_DISCRIMINATION_TERMS, score_content_relevance
 from backend.utils.response_utils import (
     CUTOFF_FALLBACK_MESSAGE,
     clean_llm_response,
@@ -162,22 +164,61 @@ class HelpbotPipeline:
         return clean_body, final_sources
 
     @staticmethod
-    def _should_trigger_crag(clean_body: str, question: str) -> bool:
-        if HelpbotPipeline._is_out_of_domain(clean_body):
+    def _has_weak_retrieval(question: str, docs: List[Any], min_coverage: float = 0.45) -> bool:
+        """Detects when retrieved chunks fail to cover discriminative terms in the user's question."""
+        tokens = [
+            t for t in re.findall(r"\w+", question.lower())
+            if len(t) > 2 and t not in STOPWORDS and t not in LOW_DISCRIMINATION_TERMS
+        ]
+        # Avoid triggering extra web fetches on very short/single-term prompts
+        if len(tokens) < 2:
             return False
-        return HelpbotPipeline._has_knowledge_gap(clean_body) and len(question.strip()) >= 4
+        if not docs:
+            return True
+        best = max(
+            score_content_relevance(
+                question,
+                getattr(d, "page_content", str(d)),
+                source=(getattr(d, "metadata", {}) or {}).get("source", ""),
+                title=(getattr(d, "metadata", {}) or {}).get("title", ""),
+            )
+            for d in docs
+        )
+        return best < min_coverage
 
     @staticmethod
-    def _format_web_context(web_hits: List[Dict[str, str]]) -> str:
+    def _should_trigger_crag(
+        clean_body: str,
+        question: str,
+        docs: Optional[List[Any]] = None,
+    ) -> bool:
+        if HelpbotPipeline._is_out_of_domain(clean_body):
+            return False
+        if HelpbotPipeline._has_knowledge_gap(clean_body):
+            return len(question.strip()) >= 4
+        return docs is not None and HelpbotPipeline._has_weak_retrieval(question, docs)
+
+    @staticmethod
+    def _format_web_context(web_hits: List[Dict[str, str]], max_total_chars: int = 4500) -> str:
         blocks = []
-        for h in web_hits:
-            body_text = h.get("excerpt") or h.get("snippet", "")
-            blocks.append(
+        used = 0
+        for idx, h in enumerate(web_hits):
+            body_text = (h.get("excerpt") or h.get("snippet", ""))[:1400]
+            block = (
                 f"Title: {h.get('title', '')}\n"
                 f"Snippet: {h.get('snippet', '')}\n"
                 f"Content: {body_text}\n"
                 f"Source: {h.get('url', '')}"
             )
+            if idx >= 2 and used + len(block) > max_total_chars:
+                # Keep compact snippet-only entry for remaining URLs without blowing token budget
+                block = (
+                    f"Title: {h.get('title', '')}\n"
+                    f"Snippet: {h.get('snippet', '')}\n"
+                    f"Source: {h.get('url', '')}"
+                )
+            blocks.append(block)
+            used += len(block)
         return "\n\n---\n\n".join(blocks)
 
     def _run_crag_sync(self, standalone_q: str, chat_history: str, internal_context: str = ""):
@@ -185,7 +226,7 @@ class HelpbotPipeline:
         if not web_hits:
             return None, []
         web_context = self._format_web_context(web_hits)
-        trimmed_internal = internal_context[:1500] if internal_context else ""
+        trimmed_internal = internal_context[:900] if internal_context else ""
         combined_context = (
             "NOTE: External web search results (including Wikipedia, NIRF, news, and educational portals) "
             "are included below alongside institute pages. Answer directly using verified facts from these "
@@ -213,7 +254,7 @@ class HelpbotPipeline:
         if not web_hits:
             return None, []
         web_context = self._format_web_context(web_hits)
-        trimmed_internal = internal_context[:1500] if internal_context else ""
+        trimmed_internal = internal_context[:900] if internal_context else ""
         combined_context = (
             "NOTE: External web search results (including Wikipedia, NIRF, news, and educational portals) "
             "are included below alongside institute pages. Answer directly using verified facts from these "
@@ -278,17 +319,46 @@ class HelpbotPipeline:
             "latency_ms": latency_ms,
         }
 
+    @staticmethod
+    def _extract_retry_delay(err: Exception) -> Optional[float]:
+        msg = str(err).lower()
+        if "429" not in msg and "rate limit" not in msg and "rate_limit" not in msg:
+            return None
+        # Never stall on daily/project quota caps where sleeping seconds cannot help
+        if "perday" in msg or "free_tier_requests" in msg or re.search(r"retry in\s+\d+h", msg):
+            return None
+        match = re.search(r"try again in\s+([0-9]+(?:\.[0-9]+)?)s", msg)
+        if match:
+            return min(float(match.group(1)) + 0.4, 12.0)
+        return 3.5
+
     def _invoke_with_fallback(self, formatted_prompt: str) -> str:
         try:
             return clean_llm_response(self.llm.invoke(formatted_prompt))
         except Exception:
-            return clean_llm_response(self.fallback_llm.invoke(formatted_prompt))
+            for attempt in range(3):
+                try:
+                    return clean_llm_response(self.fallback_llm.invoke(formatted_prompt))
+                except Exception as exc:
+                    delay = self._extract_retry_delay(exc)
+                    if delay is not None and attempt < 2:
+                        time.sleep(delay)
+                        continue
+                    raise
 
     async def _ainvoke_with_fallback(self, formatted_prompt: str) -> str:
         try:
             return clean_llm_response(await self.llm.ainvoke(formatted_prompt))
         except Exception:
-            return clean_llm_response(await self.fallback_llm.ainvoke(formatted_prompt))
+            for attempt in range(3):
+                try:
+                    return clean_llm_response(await self.fallback_llm.ainvoke(formatted_prompt))
+                except Exception as exc:
+                    delay = self._extract_retry_delay(exc)
+                    if delay is not None and attempt < 2:
+                        await asyncio.sleep(delay)
+                        continue
+                    raise
 
     def run(
         self,
@@ -362,7 +432,7 @@ class HelpbotPipeline:
         answer, sources = self._finalize_answer_and_sources(raw_answer, retrieved_sources)
 
         crag_used = False
-        if self.enable_web_fallback and self._should_trigger_crag(answer, standalone_q):
+        if self.enable_web_fallback and self._should_trigger_crag(answer, standalone_q, docs):
             crag_body, crag_urls = self._run_crag_sync(standalone_q, chat_history, context_str)
             if crag_body:
                 answer, sources = crag_body, crag_urls
@@ -450,7 +520,7 @@ class HelpbotPipeline:
         answer, sources = self._finalize_answer_and_sources(raw_answer, retrieved_sources)
 
         crag_used = False
-        if self.enable_web_fallback and self._should_trigger_crag(answer, standalone_q):
+        if self.enable_web_fallback and self._should_trigger_crag(answer, standalone_q, docs):
             crag_body, crag_urls = await self._run_crag_async(standalone_q, chat_history, context_str)
             if crag_body:
                 answer, sources = crag_body, crag_urls

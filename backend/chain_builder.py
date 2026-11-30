@@ -16,7 +16,7 @@ from backend.utils.bm25 import BM25Okapi
 from backend.utils.embeddings_utils import get_embeddings
 from backend.utils.pinecone_index_utils import get_or_create_index
 from backend.utils.query_utils import expand_institute_query, split_compound_query
-from backend.utils.reranker import filter_and_rerank_docs, reciprocal_rank_fusion
+from backend.utils.reranker import filter_and_rerank_docs, is_boilerplate, reciprocal_rank_fusion
 from backend.utils.time_utils import get_current_time
 
 NO_ANSWER_FALLBACK_MESSAGE = (
@@ -34,7 +34,7 @@ You are the helpful student assistant for IIT Palakkad (Indian Institute of Tech
 Answer the user's question directly in a natural, conversational, concise tone using the context below.
 
 Guidelines:
-1. For factual queries (bus timings, faculty, placements, fees, deadlines), rely strictly on the provided context. If the answer is missing from the context, reply with: "{NO_ANSWER_FALLBACK_MESSAGE}"
+1. For factual queries (bus timings, faculty, admissions, placements, fees, regulations, deadlines), rely strictly on the provided context. If the answer is completely missing OR the context only covers a different step/entity (e.g., post-allotment fee payment when asked how to apply, current director when asked for former/ex-director, or another institute), do NOT guess or stretch it — reply ONLY with: "{NO_ANSWER_FALLBACK_MESSAGE}". If the context directly answers one valid part of a multi-part question on the right entity (e.g., branch-change eligibility rules when a numeric cutoff is unspecified), answer that verified part concisely and state clearly which requested detail is not specified in the context.
 2. For subjective advice (e.g. comparing CSE vs DSE, study tips), give brief, practical insights. IIT Palakkad offers 6 B.Tech branches: Civil Engineering (CE), Computer Science and Engineering (CSE), Data Science and Engineering (DSE), Electrical Engineering (EE), Mechanical Engineering (ME), and Materials Engineering (Department of Materials and Metallurgical Engineering, MME — introduced 2026-27). Never attribute non-existent branches like ECE to IIT Palakkad.
 3. Style: Keep answers short, direct, and easy to skim (usually 1–4 sentences or a compact bullet list). Do NOT start with stiff phrases like "Based on the retrieved context..." or "According to the provided document...". Jump straight to the answer.
 4. For factual answers derived from context, list the source URLs under a 'Sources:' header at the end. If the context lacks the answer or it is general advice, omit 'Sources:'.
@@ -110,6 +110,10 @@ class LocalCorpusBM25:
                     )
                     for item in raw_items
                     if item.get("page_content")
+                    and not is_boilerplate(
+                        item.get("page_content", ""),
+                        (item.get("metadata") or {}).get("source", ""),
+                    )
                 ]
                 if docs:
                     self._docs = docs
@@ -342,6 +346,8 @@ def build_llm(model_name: Optional[str] = None, max_retries: int = 0):
             temperature=config.LLM_TEMPERATURE,
             max_tokens=config.LLM_MAX_OUTPUT_TOKENS,
             google_api_key=config.GOOGLE_API_KEY,
+            max_retries=max_retries,
+            timeout=20,
         )
     return ChatGroq(
         model=chosen_model,
