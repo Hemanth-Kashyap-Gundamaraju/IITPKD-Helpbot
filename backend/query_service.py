@@ -1,4 +1,5 @@
 import time
+from backend.utils.memory_utils import get_chat_memory
 from backend.utils.response_utils import clean_llm_response, CUTOFF_FALLBACK_MESSAGE
 
 # ---------------------------------------------------------------------------
@@ -79,12 +80,19 @@ class QueryService:
     Utilities: used by asgi.py, interface/cli.py, app.py.
     """
 
-    def __init__(self, rag_chain, response_cache, query_logger, escalation_handler, chat_memory):
+    def __init__(
+        self,
+        rag_chain,
+        response_cache,
+        query_logger,
+        escalation_handler,
+        chat_memory=None,
+    ):
         self.rag_chain = rag_chain
         self.response_cache = response_cache
         self.query_logger = query_logger
         self.escalation_handler = escalation_handler
-        self.chat_memory = chat_memory
+        self.chat_memory = chat_memory or get_chat_memory()
 
     def _get_history_text(self, session_id):
         """

@@ -1,31 +1,33 @@
-"""
-Description: Unit tests for backend.utils.escalation.EscalationHandler.
-"""
 from backend.utils.escalation import EscalationHandler
+
 
 def test_escalation_handler():
     handler = EscalationHandler()
-    
-    # Test fee issue
+
+    # Fee payment issues
     response = handler.check_escalation("my fee is not reflecting in the portal")
     assert response is not None
     assert "accounts@iitpkd.ac.in" in response
 
-    # Test hostel issue
+    # Hostel room issues
     response = handler.check_escalation("i want to change my hostel room")
     assert response is not None
     assert "hostelmanager@iitpkd.ac.in" in response
 
-    # Test email login
+    # Email login issues
     response = handler.check_escalation("smail login not working")
     assert response is not None
     assert "sysadmin@iitpkd.ac.in" in response
-    
-    # Test ragging
+
+    # Anti-ragging emergency
     response = handler.check_escalation("someone is ragging me in hostel")
     assert response is not None
     assert "antiragging" in response
-    
-    # Test non-escalation query
+
+    # Medical emergency escalates; informational medical facility query does not
+    assert handler.check_escalation("I need a doctor, medical emergency") is not None
+    assert handler.check_escalation("what medical facilities exist on campus?") is None
+
+    # Regular query should not escalate
     response = handler.check_escalation("who is the director of iitpkd?")
     assert response is None

@@ -1,34 +1,49 @@
-from langchain_core.prompts import PromptTemplate
-from langchain_core.runnables import RunnablePassthrough
+import json
+import threading
 from operator import itemgetter
+from pathlib import Path
+import re
+from typing import Any, List, Optional, Tuple
+
+from langchain_core.documents import Document
+from langchain_core.prompts import PromptTemplate
 from langchain_google_genai import ChatGoogleGenerativeAI
+from langchain_groq import ChatGroq
 from langchain_pinecone import PineconeVectorStore
-from backend.utils.embeddings_utils import get_embeddings
+
 import config
+from backend.utils.bm25 import BM25Okapi
+from backend.utils.embeddings_utils import get_embeddings
 from backend.utils.pinecone_index_utils import get_or_create_index
+from backend.utils.query_utils import expand_institute_query, split_compound_query
+from backend.utils.reranker import filter_and_rerank_docs, reciprocal_rank_fusion
 from backend.utils.time_utils import get_current_time
 
-# ---------------------------------------------------------------------------
-# GLOBAL SETTINGS
-# ---------------------------------------------------------------------------
-# The exact sentence the LLM must say when the context doesn't answer the
-# question. Kept as a global constant (not hardcoded inline in the prompt)
-# so if we ever want to change this wording, there's only ONE place to edit.
-NO_ANSWER_FALLBACK_MESSAGE = "I don't have verified information about that from the IIT Palakkad website."
+NO_ANSWER_FALLBACK_MESSAGE = (
+    "I don't have verified information about that from the IIT Palakkad website."
+)
+
+JUNK_NEWLINE_LIMIT = 15            # a chunk with more new lines than this is a menu
+JUNK_MARKER_TEXT = "Englishहिन्दी"   # language-switch text found in junk chunks
+PDF_EXTENSION = ".pdf"
+UNKNOWN_SOURCE_LABEL = "Unknown Source"
+CHUNK_SEPARATOR = "\n\n---\n\n"
 
 RAG_PROMPT_TEMPLATE = f"""
-You are the official AI Helpbot for IIT Palakkad (Indian Institute of Technology Palakkad).
-Use the following pieces of retrieved context to answer the user's question. 
-Follow these rules strictly:
-1. For factual queries (e.g. bus timings, faculty names, fees, deadlines), NEVER use outside information. If the answer is not in the context, explicitly say: "{NO_ANSWER_FALLBACK_MESSAGE}"
-2. For subjective queries or general student advice (e.g. comparing CS vs DS, career guidance, study tips), you MAY use your general knowledge to provide a helpful, conversational answer.
-3. Keep responses clear, concise, and formatted appropriately for a mobile WhatsApp screen.
-4. If you used the retrieved context to answer a factual question, ALWAYS cite the source URLs at the end in a 'Sources:' section. If you gave general advice or didn't know the answer, DO NOT include a 'Sources:' section.
-5. If the user asks a question that is clearly unrelated to academics, campus life, or engineering (e.g. "how do I cook pasta"), refuse to answer and state that you are an IIT Palakkad Helpbot.
+You are the helpful student assistant for IIT Palakkad (Indian Institute of Technology Palakkad).
+Answer the user's question directly in a natural, conversational, concise tone using the context below.
 
-The current date and time is: {{current_time}}. You can use this to answer time-relative questions like "next bus" based on the provided schedules.
+Guidelines:
+1. For factual queries (bus timings, faculty, placements, fees, deadlines), rely strictly on the provided context. If the answer is missing from the context, reply with: "{NO_ANSWER_FALLBACK_MESSAGE}"
+2. For subjective advice (e.g. comparing CSE vs DSE, study tips), give brief, practical insights. IIT Palakkad offers 6 B.Tech branches: Civil Engineering (CE), Computer Science and Engineering (CSE), Data Science and Engineering (DSE), Electrical Engineering (EE), Mechanical Engineering (ME), and Materials Engineering (Department of Materials and Metallurgical Engineering, MME — introduced 2026-27). Never attribute non-existent branches like ECE to IIT Palakkad.
+3. Style: Keep answers short, direct, and easy to skim (usually 1–4 sentences or a compact bullet list). Do NOT start with stiff phrases like "Based on the retrieved context..." or "According to the provided document...". Jump straight to the answer.
+4. For factual answers derived from context, list the source URLs under a 'Sources:' header at the end. If the context lacks the answer or it is general advice, omit 'Sources:'.
+5. If a question is unrelated to IIT Palakkad or academics, reply briefly: "I only assist with IIT Palakkad-related queries."
+6. For bus queries, double-check BOTH direction (Origin -> Destination) and day of week (Working Days vs. Saturdays/Holidays vs. Sundays). Only list the next bus and 2–3 upcoming timings after the current time (do not dump earlier buses from earlier in the day). If no bus runs in that direction on that day/time, state that directly in one sentence.
 
-Recent Chat History:
+Current time: {{current_time}}
+
+Conversation History:
 {{chat_history}}
 
 Context:
@@ -39,89 +54,258 @@ Question: {{question}}
 Answer:
 """
 
-JUNK_NEWLINE_LIMIT = 15            # a chunk with more new lines than this is a menu
-JUNK_MARKER_TEXT = "Englishहिन्दी"   # language-switch text found in junk chunks
-PDF_EXTENSION = ".pdf"
-UNKNOWN_SOURCE_LABEL = "Unknown Source"
-CHUNK_SEPARATOR = "\n\n---\n\n"
+
+def _get_source(doc) -> str:
+    """Reads the source URL of a chunk from its metadata."""
+    meta = getattr(doc, "metadata", {}) or {}
+    return meta.get("source", UNKNOWN_SOURCE_LABEL)
 
 
-def _get_source(doc):
-    """
-    Description: Reads the source URL of a chunk from its metadata.
-    Inputs: doc (Document). Reads global UNKNOWN_SOURCE_LABEL.
-    Outputs: returns a string.
-    Utilities: called by format_docs().
-    """
-    return doc.metadata.get("source", UNKNOWN_SOURCE_LABEL)
-
-
-def _is_pdf_source(source):
-    """
-    Description: Checks if a source is a PDF. PDF pages are never treated as junk.
-    Inputs: source (string). Reads global PDF_EXTENSION.
-    Outputs: returns True/False.
-    Utilities: called by _is_junk_chunk().
-    """
+def _is_pdf_source(source: str) -> bool:
+    """Returns True if source is a PDF (tables/schedules should not be filtered as menus)."""
     return source.lower().endswith(PDF_EXTENSION)
 
 
-def _is_junk_chunk(content, source):
-    """
-    Description: Decides if a chunk is a recurring menu/navigation chunk.
-    Inputs: content (string), source (string). Reads globals
-        JUNK_NEWLINE_LIMIT, JUNK_MARKER_TEXT.
-    Outputs: returns True/False.
-    Dependencies: calls _is_pdf_source().
-    Utilities: called by format_docs().
-    """
+def _is_junk_chunk(content: str, source: str) -> bool:
+    """Identifies recurring HTML navigation/menu chunks."""
     if _is_pdf_source(source):
         return False
     return content.count("\n") > JUNK_NEWLINE_LIMIT or JUNK_MARKER_TEXT in content
 
 
-def _format_one_chunk(content, source):
-    """
-    Description: Writes one chunk in the shape the prompt expects.
-    Inputs: content (string), source (string).
-    Outputs: returns a string.
-    Utilities: called by format_docs().
-    """
+def _format_one_chunk(content: str, source: str) -> str:
     return f"Content:\n{content}\nSource: {source}"
 
 
-def format_docs(docs):
+class LocalCorpusBM25:
+    """Maintains an in-memory BM25 index synced with data/chunks_corpus.json."""
+
+    def __init__(self, corpus_path: Optional[Path] = None):
+        self.corpus_path = corpus_path or (config.PROJECT_ROOT / "data" / "chunks_corpus.json")
+        self._lock = threading.Lock()
+        self._mtime: float = -1.0
+        self._docs: List[Document] = []
+        self._bm25: Optional[BM25Okapi] = None
+
+    def _ensure_loaded(self):
+        if not self.corpus_path.exists():
+            return
+        mtime = self.corpus_path.stat().st_mtime
+        if self._bm25 is not None and mtime == self._mtime:
+            return
+
+        with self._lock:
+            if not self.corpus_path.exists():
+                return
+            mtime = self.corpus_path.stat().st_mtime
+            if self._bm25 is not None and mtime == self._mtime:
+                return
+            try:
+                with open(self.corpus_path, "r", encoding="utf-8") as f:
+                    raw_items = json.load(f)
+                docs = [
+                    Document(
+                        page_content=item.get("page_content", ""),
+                        metadata=item.get("metadata", {}),
+                    )
+                    for item in raw_items
+                    if item.get("page_content")
+                ]
+                if docs:
+                    self._docs = docs
+                    self._bm25 = BM25Okapi([d.page_content for d in docs])
+                    self._mtime = mtime
+            except Exception:
+                pass
+
+    def search(self, query: str, k: int = 30) -> List[Document]:
+        self._ensure_loaded()
+        if self._bm25 is None or not self._docs:
+            return []
+        top_hits = self._bm25.get_top_n(query, n=k)
+        return [self._docs[idx] for idx, _ in top_hits]
+
+    def size(self) -> int:
+        self._ensure_loaded()
+        return len(self._docs)
+
+
+_corpus_bm25 = LocalCorpusBM25()
+
+
+def get_corpus_size() -> int:
+    return _corpus_bm25.size()
+
+
+def sync_corpus_from_pinecone(index_name: Optional[str] = None) -> int:
     """
-    Description: Removes junk chunks, keeps the first RETRIEVER_TOP_K clean
-        ones, and joins them into one text block for the prompt.
-    Inputs: docs (list of Document objects). Reads global config.RETRIEVER_TOP_K,
-        CHUNK_SEPARATOR.
-    Outputs: returns a single string.
-    Dependencies: calls _get_source(), _is_junk_chunk(), _format_one_chunk().
-    Utilities: called by build_rag_chain().
+    Downloads chunk texts & metadata from the live Pinecone index into data/chunks_corpus.json
+    without incurring embedding API quota, enabling full-corpus BM25 search.
     """
+    from pinecone import Pinecone
+
+    client = Pinecone(api_key=config.PINECONE_API_KEY)
+    if index_name is None:
+        embeddings = get_embeddings()
+        index_name = get_or_create_index(embeddings)
+
+    index = client.Index(index_name)
+    vector_ids: List[str] = []
+    for id_page in index.list(limit=100):
+        vector_ids.extend(id_page)
+
+    chunks = []
+    batch_size = 100
+    for i in range(0, len(vector_ids), batch_size):
+        batch_ids = vector_ids[i : i + batch_size]
+        fetched = index.fetch(ids=batch_ids)
+        vectors = getattr(fetched, "vectors", {}) or {}
+        for vec in vectors.values():
+            meta = dict(getattr(vec, "metadata", {}) or {})
+            text = meta.pop("text", "")
+            if text:
+                chunks.append({"page_content": text, "metadata": meta})
+
+    if chunks:
+        corpus_path = config.PROJECT_ROOT / "data" / "chunks_corpus.json"
+        corpus_path.parent.mkdir(parents=True, exist_ok=True)
+        with open(corpus_path, "w", encoding="utf-8") as f:
+            json.dump(chunks, f, indent=2, ensure_ascii=False)
+
+    return len(chunks)
+
+
+def retrieve_hybrid_docs(
+    question: str,
+    dense_retriever: Any,
+    top_k: Optional[int] = None,
+) -> List[Document]:
+    """
+    Executes dual-path hybrid retrieval:
+    1. Query acronym expansion + compound clause decomposition.
+    2. Dense semantic search via Pinecone.
+    3. Sparse BM25 lexical search over the full local corpus (with dense-pool fallback).
+    4. Weighted Reciprocal Rank Fusion + MMR boilerplate/diversity reranking.
+    """
+    if top_k is None:
+        top_k = config.RETRIEVER_TOP_K
+
+    sub_queries = split_compound_query(question)
+    expanded_query = expand_institute_query(question)
+
+    # Path 1: Dense retrieval across main + sub-queries
+    dense_docs: List[Any] = []
+    seen_dense = set()
+    for sq in sub_queries:
+        if hasattr(dense_retriever, "invoke"):
+            hits = dense_retriever.invoke(sq)
+        elif hasattr(dense_retriever, "get_relevant_documents"):
+            hits = dense_retriever.get_relevant_documents(sq)
+        else:
+            hits = []
+
+        for doc in hits:
+            content = getattr(doc, "page_content", str(doc))
+            if content not in seen_dense:
+                seen_dense.add(content)
+                dense_docs.append(doc)
+
+    # Path 2: Sparse BM25 across full local corpus (fallback to dense candidates)
+    sparse_docs = _corpus_bm25.search(expanded_query, k=35)
+    for sq in sub_queries[1:]:
+        for doc in _corpus_bm25.search(expand_institute_query(sq), k=15):
+            if doc.page_content not in {d.page_content for d in sparse_docs}:
+                sparse_docs.append(doc)
+
+    if not sparse_docs and dense_docs:
+        candidate_texts = [getattr(d, "page_content", str(d)) for d in dense_docs]
+        fallback_bm25 = BM25Okapi(candidate_texts)
+        top_hits = fallback_bm25.get_top_n(expanded_query, n=len(dense_docs))
+        sparse_docs = [dense_docs[idx] for idx, _ in top_hits]
+
+    if not dense_docs and not sparse_docs:
+        return []
+
+    content_to_doc = {}
+    for doc in sparse_docs + dense_docs:
+        content = getattr(doc, "page_content", str(doc))
+        if content not in content_to_doc:
+            content_to_doc[content] = doc
+
+    fused_pairs = reciprocal_rank_fusion(
+        [dense_docs, sparse_docs],
+        k=60,
+        weights=[1.0, 1.0],
+    )
+    fused_docs = [
+        content_to_doc[content]
+        for content, _ in fused_pairs
+        if content in content_to_doc
+    ]
+
+    return filter_and_rerank_docs(expanded_query, fused_docs, top_k=top_k)
+
+
+def _render_context_blocks(docs: List[Any]) -> str:
+    if not docs:
+        return "No relevant context found."
+    formatted_blocks = []
+    for doc in docs:
+        content = getattr(doc, "page_content", str(doc))
+        source = _get_source(doc)
+        if _is_pdf_source(source):
+            content = re.sub(r"\s+", " ", content).strip()
+        formatted_blocks.append(_format_one_chunk(content, source))
+    return CHUNK_SEPARATOR.join(formatted_blocks)
+
+
+def format_docs(docs: List[Any], query: str = "") -> str:
+    """
+    Filters junk chunks and formats retrieved documents for the prompt.
+    When `query` is given, fuses input order with BM25 lexical order and MMR reranks.
+    """
+    if not docs:
+        return ""
+
+    if query:
+        corpus_texts = [getattr(d, "page_content", str(d)) for d in docs]
+        bm25 = BM25Okapi(corpus_texts)
+        top_bm25 = bm25.get_top_n(expand_institute_query(query), n=len(docs))
+        bm25_ranked = [docs[idx] for idx, _ in top_bm25]
+
+        fused_pairs = reciprocal_rank_fusion([list(docs), bm25_ranked], k=60)
+        content_to_doc = {getattr(d, "page_content", str(d)): d for d in docs}
+        fused_docs = [content_to_doc[c] for c, _ in fused_pairs if c in content_to_doc]
+        clean_docs = filter_and_rerank_docs(query, fused_docs, top_k=config.RETRIEVER_TOP_K)
+        return _render_context_blocks(clean_docs)
+
     clean_chunks = []
     for doc in docs:
+        content = getattr(doc, "page_content", str(doc))
         source = _get_source(doc)
-        if _is_junk_chunk(doc.page_content, source):
+        if _is_junk_chunk(content, source):
             continue
-        clean_chunks.append(_format_one_chunk(doc.page_content, source))
+        clean_chunks.append(_format_one_chunk(content, source))
         if len(clean_chunks) >= config.RETRIEVER_TOP_K:
             break
     return CHUNK_SEPARATOR.join(clean_chunks)
 
 
+def extract_source_urls(docs: List[Any]) -> List[str]:
+    """Returns deduplicated ordered list of non-empty source URLs from retrieved docs."""
+    urls: List[str] = []
+    seen = set()
+    for doc in docs:
+        meta = getattr(doc, "metadata", {}) or {}
+        src = meta.get("source", "").strip()
+        if src and src != UNKNOWN_SOURCE_LABEL and src not in seen:
+            seen.add(src)
+            urls.append(src)
+    return urls
+
+
 def _build_retriever_from_existing_store():
-    """
-    Description: Connects to the configured Pinecone index and wraps it as a
-        retriever for the RAG chain, without falling back to a local cache or
-        creating a new index on startup.
-    Inputs: none. Reads global config.RETRIEVER_TOP_K.
-    Outputs: returns a retriever object. No globals changed.
-    Dependencies: calls get_embeddings(), get_or_create_index(); uses
-        langchain_pinecone.PineconeVectorStore.
-    Utilities: called by build_rag_chain().
-    """
+    """Connects to Pinecone vector store and configures similarity retriever."""
     embeddings = get_embeddings()
     index_name = get_or_create_index(embeddings)
     vector_db = PineconeVectorStore(
@@ -132,51 +316,73 @@ def _build_retriever_from_existing_store():
         search_type="similarity",
         search_kwargs={"k": config.RETRIEVER_FETCH_K},
     )
-def _build_llm():
+
+
+def build_prompt_template() -> PromptTemplate:
+    return PromptTemplate(
+        template=RAG_PROMPT_TEMPLATE,
+        input_variables=["context", "question", "chat_history"],
+        partial_variables={"current_time": get_current_time},
+    )
+
+
+def _is_gemini_model(model_name: str) -> bool:
+    return model_name.strip().lower().startswith("gemini")
+
+
+def build_llm(model_name: Optional[str] = None, max_retries: int = 0):
     """
-    Description: Creates the Gemini chat model with the output-length cap
-        applied. Pulled into its own function so build_rag_chain() doesn't
-        have to know *how* the LLM is configured, just that it needs one.
-    Inputs: none. Reads global config.LLM_MODEL_NAME, config.LLM_TEMPERATURE,
-        config.LLM_MAX_OUTPUT_TOKENS.
-    Outputs: returns a ChatGoogleGenerativeAI instance. No globals changed.
-    Dependencies: uses langchain_google_genai.ChatGoogleGenerativeAI.
-    Utilities: called by build_rag_chain().
+    Creates the configured chat model (supports both Groq models and Gemini models,
+    automatically selecting provider from the model name).
     """
-    return ChatGoogleGenerativeAI(
-        model=config.LLM_MODEL_NAME,
+    chosen_model = model_name or config.LLM_MODEL_NAME
+    if _is_gemini_model(chosen_model):
+        return ChatGoogleGenerativeAI(
+            model=chosen_model,
+            temperature=config.LLM_TEMPERATURE,
+            max_tokens=config.LLM_MAX_OUTPUT_TOKENS,
+            google_api_key=config.GOOGLE_API_KEY,
+        )
+    return ChatGroq(
+        model=chosen_model,
         temperature=config.LLM_TEMPERATURE,
         max_tokens=config.LLM_MAX_OUTPUT_TOKENS,
+        max_retries=max_retries,
     )
-    
+
+
+_build_llm = build_llm
+
+
 def build_rag_chain(retriever=None):
     """
-    Description: Builds the RAG chain that takes a user question, retrieves
-        matching context, and asks the Groq LLM to answer using only that
-        context.
-    Inputs: retriever (optional; if None, one is built from the configured
-        vector store). Reads global config.LLM_MODEL_NAME, config.LLM_TEMPERATURE.
-    Outputs: returns a LangChain runnable chain. No globals changed.
-    Dependencies: calls _build_retriever_from_existing_store() (only if no
-        retriever was passed in), format_docs(); uses langchain_google_genai.ChatGoogleGenerativeAI.
-    Utilities: called by main.py and asgi.py.
+    Builds the hybrid RAG chain combining Pinecone dense vectors, full-corpus BM25,
+    Reciprocal Rank Fusion, MMR reranking, and the configured LLM.
     """
     if retriever is None:
         retriever = _build_retriever_from_existing_store()
 
-    prompt = PromptTemplate(
-        template=RAG_PROMPT_TEMPLATE,
-        input_variables=["context", "question", "chat_history"],
-        partial_variables={"current_time": get_current_time}
-    )
-    llm = _build_llm()
+    prompt = build_prompt_template()
+    llm = build_llm()
+
+    def retrieve_context(inputs):
+        question = inputs["question"]
+        clean_docs = retrieve_hybrid_docs(question, retriever)
+        return _render_context_blocks(clean_docs)
 
     return (
         {
-            "context": itemgetter("question") | retriever | format_docs, 
+            "context": retrieve_context,
             "question": itemgetter("question"),
-            "chat_history": itemgetter("chat_history")
+            "chat_history": itemgetter("chat_history"),
         }
         | prompt
         | llm
     )
+
+
+def build_rag_components(retriever=None) -> Tuple[Any, PromptTemplate, Any]:
+    """Returns (retriever, prompt, llm) for callers that track retrieved source URLs."""
+    if retriever is None:
+        retriever = _build_retriever_from_existing_store()
+    return retriever, build_prompt_template(), build_llm()
