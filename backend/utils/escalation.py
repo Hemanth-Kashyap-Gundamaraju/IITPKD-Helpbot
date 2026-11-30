@@ -10,7 +10,7 @@ class EscalationHandler:
             r"\b(fee|payment|paid|receipt).*(not reflecting|issue|problem|failed)\b": (
                 "For fee payment issues, please contact the Accounts Section at accounts@iitpkd.ac.in or call 04923-226500."
             ),
-            r"(?=.*\b(hostel|room)\b)(?=.*\b(not allotted|change|issue)\b)": (
+            r"(?=.*\b(hostel|room)\b)(?=.*\b(not\s+allott?ed|not\s+allocat(?:ed|e)|allotment|change|issue|problem)\b)": (
                 "For hostel allotment or room issues, please contact the Hostel Office at hostelmanager@iitpkd.ac.in."
             ),
             r"\b(mailing list|email|smail|login).*(not working|added|password)\b": (

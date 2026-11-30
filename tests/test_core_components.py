@@ -232,6 +232,12 @@ def test_deterministic_bus_schedule_resolver():
     sat_ev = resolve_bus_query("next bus from nila to sahyadri", now=datetime(2026, 11, 28, 18, 45))
     assert "7:00 PM" in sat_ev and "7:30 PM" in sat_ev
 
+    explicit_tmrw = resolve_bus_query(
+        "next bus to nila from sahayadri after 10:07 am tmrw",
+        now=datetime(2026, 12, 1, 4, 50),
+    )
+    assert "tomorrow (Wednesday)" in explicit_tmrw and "10:20 AM" in explicit_tmrw and "10:45 AM" in explicit_tmrw
+
 
 def test_fastapi_endpoints_integration(monkeypatch, tmp_path):
     monkeypatch.setenv("PINECONE_API_KEY", "dummy-key")

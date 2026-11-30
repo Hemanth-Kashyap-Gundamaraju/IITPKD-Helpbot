@@ -9,10 +9,14 @@ def test_escalation_handler():
     assert response is not None
     assert "accounts@iitpkd.ac.in" in response
 
-    # Hostel room issues
+    # Hostel room issues (including common spelling variants)
     response = handler.check_escalation("i want to change my hostel room")
     assert response is not None
     assert "hostelmanager@iitpkd.ac.in" in response
+
+    typo_room = handler.check_escalation("my room is not alloted")
+    assert typo_room is not None
+    assert "hostelmanager@iitpkd.ac.in" in typo_room
 
     # Email login issues
     response = handler.check_escalation("smail login not working")
