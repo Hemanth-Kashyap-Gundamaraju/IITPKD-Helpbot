@@ -37,6 +37,8 @@ const ELEMENT_IDS = {
   newChatButton: "new-chat-button",
   sessionList: "session-list",
   authArea: "auth-area",
+  moodleArea: "moodle-area",
+  useMoodleToggle: "use-moodle-toggle",
   menuButton: "menu-button",
   topbar: "topbar",
   chatTitle: "chat-title",
@@ -73,6 +75,9 @@ const API_AUTH_CONFIG_URL = "/auth/config";
 const API_AUTH_ME_URL = "/auth/me";
 const API_AUTH_GOOGLE_URL = "/auth/google";
 const API_AUTH_LOGOUT_URL = "/auth/logout";
+const API_MOODLE_STATUS_URL = "/moodle/status";
+const API_MOODLE_CONNECT_URL = "/moodle/connect";
+const API_MOODLE_DISCONNECT_URL = "/moodle/disconnect";
 const GUEST_OWNER_KEY = "guest";
 const GOOGLE_WAIT_ATTEMPTS = 40;
 const GOOGLE_WAIT_INTERVAL_MS = 250;
@@ -80,6 +85,16 @@ const GOOGLE_BUTTON_OPTIONS = { theme: "outline", size: "large", text: "signin_w
 const SIGN_IN_HINT_TEXT = "Sign in with your smail account to keep your chats separate.";
 const SIGN_IN_LOADING_TEXT = "Loading sign-in...";
 const SIGN_OUT_LABEL = "Sign out";
+const MOODLE_LABEL = "Moodle";
+const MOODLE_SIGN_IN_TEXT = "Sign in with your smail account to connect Moodle.";
+const MOODLE_NOT_CONFIGURED_TEXT = "Moodle connection is not configured on this server.";
+const MOODLE_TOKEN_HELP_TEXT = "Paste a read-only Moodle web-service token from your Moodle administrator.";
+const MOODLE_TOKEN_LABEL = "Moodle web-service token";
+const MOODLE_CONNECT_LABEL = "Connect Moodle";
+const MOODLE_DISCONNECT_LABEL = "Disconnect Moodle";
+const MOODLE_CONNECTED_LABEL = "Connected to Moodle as ";
+const MOODLE_CONNECT_FAILED_TEXT = "Could not connect Moodle. Check the token and try again.";
+const MOODLE_STATUS_FAILED_TEXT = "Could not check Moodle connection status.";
 const GOOGLE_LOAD_FAILED_TEXT = "Google sign-in could not load. You can still chat as a guest.";
 const LOGIN_FAILED_TEXT = "Sign-in failed. Please try again.";
 const LOGIN_DISABLED_TEXT = "Sign-in is not set up on this server. You can still chat as a guest.";

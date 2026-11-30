@@ -104,6 +104,13 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .auth-area:empty { display: none; }
 .auth-hint { color: var(--ink-soft); margin-bottom: 8px; }
 .auth-user { display: flex; flex-direction: column; gap: 2px; }
+.moodle-area { flex-shrink: 0; border-top: 1px solid var(--line); padding-top: 12px; margin-top: 10px; font-size: 0.85rem; }
+.moodle-heading { font-weight: 600; margin-bottom: 5px; }
+.moodle-notice, .moodle-status { color: var(--ink-soft); margin-bottom: 8px; overflow-wrap: anywhere; }
+.moodle-connect-form { display: flex; flex-direction: column; gap: 7px; }
+.moodle-connect-form input { width: 100%; padding: 8px; border: 1px solid var(--line); border-radius: var(--radius); }
+.moodle-button { border: 1px solid var(--line); border-radius: var(--radius); padding: 6px 9px; background: transparent; text-align: left; }
+.moodle-button:hover { border-color: var(--accent); }
 .auth-name { font-weight: 600; }
 .auth-email { color: var(--ink-soft); word-break: break-all; }
 .auth-sign-out { background: none; border: none; padding: 0; margin-top: 6px; color: var(--accent); text-decoration: underline; text-align: left; }

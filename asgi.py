@@ -6,7 +6,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 import config
 from backend.chain_builder import get_corpus_size
@@ -21,6 +21,11 @@ import asyncio
 from backend.utils.auth_utils import build_user_id, is_allowed_login
 from backend.utils.google_login import verify_google_credential
 from backend.utils.user_store import get_user_store
+from backend.utils.moodle import (
+    MoodleClient,
+    MoodleServiceError,
+    get_moodle_token_store,
+)
 # ---------------------------------------------------------------------------
 # GLOBAL SETTINGS
 # ---------------------------------------------------------------------------
@@ -85,6 +90,11 @@ class ChatRequest(BaseModel):
     message: str
     session_id: Optional[str] = "web_default"
     force_web: bool = False
+    use_moodle: bool = False
+
+
+class MoodleConnectRequest(BaseModel):
+    token: str = Field(min_length=1, max_length=2000)
 
 
 class FeedbackRequest(BaseModel):
@@ -186,18 +196,45 @@ async def chat_endpoint(payload: ChatRequest, request: Request):
         )
 
     try:
+        moodle_context = ""
+        moodle_sources = []
+        user = _get_current_user(request)
+        pipeline_session_id = session_id
+        if user:
+            pipeline_session_id = f"web:{user['user_id']}:{session_id}"
+        if payload.use_moodle:
+            if not user:
+                raise HTTPException(status_code=401, detail="Sign in to use Moodle course materials.")
+            if not _moodle_is_enabled():
+                raise HTTPException(status_code=503, detail="Moodle integration is not configured.")
+            linked = get_moodle_token_store().get(user["user_id"])
+            if not linked:
+                raise HTTPException(status_code=409, detail="Connect your Moodle account first.")
+            moodle_context, moodle_sources = await asyncio.to_thread(
+                MoodleClient().get_study_context, linked["token"], msg
+            )
+            if not moodle_context:
+                moodle_context = "No matching materials were found in the linked Moodle courses."
+
         pipe = get_pipeline()
         result = await pipe.arun(
             msg,
-            session_id=session_id,
+            session_id=pipeline_session_id,
             platform="web",
             force_web=payload.force_web,
+            additional_context=moodle_context,
+            additional_sources=moodle_sources,
+            use_personal_context=payload.use_moodle,
         )
         return {
             "status": "success",
             "remaining_quota": remaining,
             **result,
         }
+    except HTTPException:
+        raise
+    except MoodleServiceError as error:
+        raise HTTPException(status_code=502, detail=str(error))
     except Exception as e:
         return JSONResponse(
             status_code=500,
@@ -418,3 +455,50 @@ async def auth_logout(request: Request):
     response = JSONResponse({"status": AUTH_STATUS_OK})
     _clear_login_cookie(response)
     return response
+
+
+def _moodle_is_enabled():
+    return bool(config.MOODLE_BASE_URL and config.MOODLE_TOKEN_ENCRYPTION_KEY)
+
+
+@app.get("/moodle/status")
+async def moodle_status(request: Request):
+    user = _get_current_user(request)
+    if not _moodle_is_enabled():
+        return {"enabled": False, "connected": False}
+    if not user:
+        return {"enabled": True, "connected": False}
+    linked = get_moodle_token_store().get(user["user_id"])
+    return {
+        "enabled": True,
+        "connected": linked is not None,
+        "username": linked["username"] if linked else None,
+    }
+
+
+@app.post("/moodle/connect")
+async def moodle_connect(payload: MoodleConnectRequest, request: Request):
+    user = _get_current_user(request)
+    if not user:
+        raise HTTPException(status_code=401, detail="Sign in before connecting Moodle.")
+    if not _moodle_is_enabled():
+        raise HTTPException(status_code=503, detail="Moodle integration is not configured.")
+    token = payload.token.strip()
+    if not token:
+        raise HTTPException(status_code=422, detail="Enter a Moodle web-service token.")
+    try:
+        account = await asyncio.to_thread(MoodleClient().verify_token, token)
+    except MoodleServiceError as error:
+        raise HTTPException(status_code=502, detail=str(error))
+    get_moodle_token_store().save(user["user_id"], token, account["username"])
+    return {"connected": True, "username": account["username"]}
+
+
+@app.post("/moodle/disconnect")
+async def moodle_disconnect(request: Request):
+    user = _get_current_user(request)
+    if not user:
+        raise HTTPException(status_code=401, detail="Sign in before disconnecting Moodle.")
+    if _moodle_is_enabled():
+        get_moodle_token_store().delete(user["user_id"])
+    return {"connected": False}

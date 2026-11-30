@@ -19,6 +19,7 @@
       <button type="button" class="new-chat" id="new-chat-button">New chat</button>
       <nav class="session-list" id="session-list" aria-label="Your chats"></nav>
       <div class="auth-area" id="auth-area"></div>
+      <section class="moodle-area" id="moodle-area" aria-label="Moodle connection"></section>
     </aside>
 
     <main class="main">
@@ -36,6 +37,7 @@
         </form>
         <div class="composer-options">
           <label><input type="checkbox" id="force-web-toggle" /> Also search the web</label>
+          <label><input type="checkbox" id="use-moodle-toggle" disabled /> Include my Moodle course materials (study guidance only)</label>
         </div>
       </div>
     </main>
@@ -49,6 +51,7 @@
   <script src="/static/js/sidebar_view.js"></script>
   <script src="/static/js/chat_view.js"></script>
   <script src="/static/js/auth_view.js"></script>
+  <script src="/static/js/moodle_view.js"></script>
   <script src="/static/js/app.js"></script>
 </body>
 </html>

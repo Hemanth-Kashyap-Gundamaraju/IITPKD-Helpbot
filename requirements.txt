@@ -18,4 +18,5 @@ httpx
 streamlit
 pypdf
 google-auth
+cryptography
 

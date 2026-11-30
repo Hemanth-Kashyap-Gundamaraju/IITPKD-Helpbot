@@ -5,6 +5,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 import config
 from backend.chain_builder import (
+    MOODLE_STUDY_GUIDANCE,
     NO_ANSWER_FALLBACK_MESSAGE,
     _render_context_blocks,
     build_llm,
@@ -180,7 +181,13 @@ class HelpbotPipeline:
             )
         return "\n\n---\n\n".join(blocks)
 
-    def _run_crag_sync(self, standalone_q: str, chat_history: str, internal_context: str = ""):
+    def _run_crag_sync(
+        self,
+        standalone_q: str,
+        chat_history: str,
+        internal_context: str = "",
+        use_personal_context: bool = False,
+    ):
         web_hits = self.web_search_fn(standalone_q)
         if not web_hits:
             return None, []
@@ -201,6 +208,8 @@ class HelpbotPipeline:
             question=standalone_q,
             chat_history=chat_history or "None",
         )
+        if use_personal_context:
+            formatted = MOODLE_STUDY_GUIDANCE + formatted
         raw = self._invoke_with_fallback(formatted)
         body, cited = split_answer_and_sources(raw)
         if NO_ANSWER_FALLBACK_MESSAGE in body and not cited:
@@ -208,7 +217,13 @@ class HelpbotPipeline:
         urls = cited if cited else [h["url"] for h in web_hits if h.get("url")]
         return body, urls
 
-    async def _run_crag_async(self, standalone_q: str, chat_history: str, internal_context: str = ""):
+    async def _run_crag_async(
+        self,
+        standalone_q: str,
+        chat_history: str,
+        internal_context: str = "",
+        use_personal_context: bool = False,
+    ):
         web_hits = await asyncio.to_thread(self.web_search_fn, standalone_q)
         if not web_hits:
             return None, []
@@ -229,6 +244,8 @@ class HelpbotPipeline:
             question=standalone_q,
             chat_history=chat_history or "None",
         )
+        if use_personal_context:
+            formatted = MOODLE_STUDY_GUIDANCE + formatted
         raw = await self._ainvoke_with_fallback(formatted)
         body, cited = split_answer_and_sources(raw)
         if NO_ANSWER_FALLBACK_MESSAGE in body and not cited:
@@ -296,6 +313,9 @@ class HelpbotPipeline:
         session_id: str = "default",
         platform: str = "unknown",
         force_web: bool = False,
+        additional_context: str = "",
+        additional_sources: Optional[List[str]] = None,
+        use_personal_context: bool = False,
     ) -> Dict[str, Any]:
         start_time = time.time()
         clean_q = question.strip()
@@ -328,7 +348,12 @@ class HelpbotPipeline:
             )
 
         time_sensitive = self._is_time_sensitive(standalone_q)
-        allow_cache = not force_web and not time_sensitive and not unresolved_followup
+        allow_cache = (
+            not force_web
+            and not time_sensitive
+            and not unresolved_followup
+            and not use_personal_context
+        )
 
         if allow_cache:
             cached = self.cache.get_with_meta(standalone_q)
@@ -340,12 +365,20 @@ class HelpbotPipeline:
                 )
 
         docs = retrieve_hybrid_docs(standalone_q, self.retriever)
-        retrieved_sources = extract_source_urls(docs)
+        retrieved_sources = extract_source_urls(docs) + (additional_sources or [])
         context_str = _render_context_blocks(docs)
+        if additional_context:
+            context_str = "\n\n---\n\n".join(
+                part for part in (context_str, additional_context) if part
+            )
 
         if force_web and self.enable_web_fallback:
-            crag_body, crag_urls = self._run_crag_sync(standalone_q, chat_history, context_str)
+            crag_body, crag_urls = self._run_crag_sync(
+                standalone_q, chat_history, context_str, use_personal_context
+            )
             if crag_body:
+                if additional_sources:
+                    crag_urls = list(dict.fromkeys(crag_urls + additional_sources))
                 if allow_cache and self._is_cacheable_answer(crag_body):
                     self.cache.put(standalone_q, crag_body, source_urls=crag_urls)
                 return self._record_and_format(
@@ -358,14 +391,19 @@ class HelpbotPipeline:
             question=standalone_q,
             chat_history=chat_history or "None",
         )
+        if use_personal_context:
+            formatted_prompt = MOODLE_STUDY_GUIDANCE + formatted_prompt
         raw_answer = self._invoke_with_fallback(formatted_prompt)
         answer, sources = self._finalize_answer_and_sources(raw_answer, retrieved_sources)
 
         crag_used = False
         if self.enable_web_fallback and self._should_trigger_crag(answer, standalone_q):
-            crag_body, crag_urls = self._run_crag_sync(standalone_q, chat_history, context_str)
+            crag_body, crag_urls = self._run_crag_sync(
+                standalone_q, chat_history, context_str, use_personal_context
+            )
             if crag_body:
-                answer, sources = crag_body, crag_urls
+                answer = crag_body
+                sources = list(dict.fromkeys(crag_urls + (additional_sources or [])))
                 crag_used = True
 
         if allow_cache and self._is_cacheable_answer(answer):
@@ -382,6 +420,9 @@ class HelpbotPipeline:
         session_id: str = "default",
         platform: str = "unknown",
         force_web: bool = False,
+        additional_context: str = "",
+        additional_sources: Optional[List[str]] = None,
+        use_personal_context: bool = False,
     ) -> Dict[str, Any]:
         start_time = time.time()
         clean_q = question.strip()
@@ -416,7 +457,12 @@ class HelpbotPipeline:
             )
 
         time_sensitive = self._is_time_sensitive(standalone_q)
-        allow_cache = not force_web and not time_sensitive and not unresolved_followup
+        allow_cache = (
+            not force_web
+            and not time_sensitive
+            and not unresolved_followup
+            and not use_personal_context
+        )
 
         if allow_cache:
             cached = await asyncio.to_thread(self.cache.get_with_meta, standalone_q)
@@ -428,12 +474,20 @@ class HelpbotPipeline:
                 )
 
         docs = await asyncio.to_thread(retrieve_hybrid_docs, standalone_q, self.retriever)
-        retrieved_sources = extract_source_urls(docs)
+        retrieved_sources = extract_source_urls(docs) + (additional_sources or [])
         context_str = _render_context_blocks(docs)
+        if additional_context:
+            context_str = "\n\n---\n\n".join(
+                part for part in (context_str, additional_context) if part
+            )
 
         if force_web and self.enable_web_fallback:
-            crag_body, crag_urls = await self._run_crag_async(standalone_q, chat_history, context_str)
+            crag_body, crag_urls = await self._run_crag_async(
+                standalone_q, chat_history, context_str, use_personal_context
+            )
             if crag_body:
+                if additional_sources:
+                    crag_urls = list(dict.fromkeys(crag_urls + additional_sources))
                 if allow_cache and self._is_cacheable_answer(crag_body):
                     await asyncio.to_thread(self.cache.put, standalone_q, crag_body, None, crag_urls)
                 return self._record_and_format(
@@ -446,14 +500,19 @@ class HelpbotPipeline:
             question=standalone_q,
             chat_history=chat_history or "None",
         )
+        if use_personal_context:
+            formatted_prompt = MOODLE_STUDY_GUIDANCE + formatted_prompt
         raw_answer = await self._ainvoke_with_fallback(formatted_prompt)
         answer, sources = self._finalize_answer_and_sources(raw_answer, retrieved_sources)
 
         crag_used = False
         if self.enable_web_fallback and self._should_trigger_crag(answer, standalone_q):
-            crag_body, crag_urls = await self._run_crag_async(standalone_q, chat_history, context_str)
+            crag_body, crag_urls = await self._run_crag_async(
+                standalone_q, chat_history, context_str, use_personal_context
+            )
             if crag_body:
-                answer, sources = crag_body, crag_urls
+                answer = crag_body
+                sources = list(dict.fromkeys(crag_urls + (additional_sources or [])))
                 crag_used = True
 
         if allow_cache and self._is_cacheable_answer(answer):

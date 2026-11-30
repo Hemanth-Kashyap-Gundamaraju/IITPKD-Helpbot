@@ -19,6 +19,11 @@ class App {
       onCredential: (credential) => this._handleCredential(credential),
       onSignOut: () => this._handleSignOut(),
     });
+    this._moodle = new MoodleView(this._elements.moodleArea, {
+      onConnect: (token) => this._handleMoodleConnect(token),
+      onDisconnect: () => this._handleMoodleDisconnect(),
+    });
+    this._moodleStatus = { enabled: false, connected: false };
     this._isSending = false;
   }
 
@@ -27,6 +32,7 @@ class App {
     await this._restoreLogin();
     this._renderAll();
     this._renderAuth();
+    await this._refreshMoodleStatus();
     this._elements.queryInput.focus();
     await this._setUpGoogle();
   }
@@ -87,6 +93,7 @@ class App {
       this._applyUser(user);
       this._renderAll();
       this._renderAuth();
+      await this._refreshMoodleStatus();
       if (!guestChatsMoved) this._auth.showNotice(GUEST_CHAT_MIGRATION_FAILED_TEXT);
     } catch (error) {
       this._renderAuth();
@@ -103,6 +110,41 @@ class App {
     this._applyUser(null);
     this._renderAll();
     this._renderAuth();
+    await this._refreshMoodleStatus();
+  }
+
+  async _refreshMoodleStatus() {
+    try {
+      this._moodleStatus = await this._api.getMoodleStatus();
+      this._renderMoodle();
+    } catch (error) {
+      this._moodleStatus = { enabled: false, connected: false };
+      this._renderMoodle();
+      this._moodle.showNotice(MOODLE_STATUS_FAILED_TEXT);
+      console.warn("Could not check Moodle connection status:", error);
+    }
+  }
+
+  _renderMoodle() {
+    this._moodle.render(this._moodleStatus, this._user);
+  }
+
+  async _handleMoodleConnect(token) {
+    try {
+      await this._api.connectMoodle(token);
+      await this._refreshMoodleStatus();
+    } catch (error) {
+      this._moodle.showNotice(error.message || MOODLE_CONNECT_FAILED_TEXT);
+    }
+  }
+
+  async _handleMoodleDisconnect() {
+    try {
+      await this._api.disconnectMoodle();
+      await this._refreshMoodleStatus();
+    } catch (error) {
+      this._moodle.showNotice(error.message || REQUEST_FAILED_TEXT);
+    }
   }
 
   // ---------- drawing ----------
@@ -229,7 +271,12 @@ class App {
 
     let outcome;
     try {
-      const data = await this._api.sendMessage(text, sessionId, this._elements.forceWebToggle.checked);
+      const data = await this._api.sendMessage(
+        text,
+        sessionId,
+        this._elements.forceWebToggle.checked,
+        this._elements.useMoodleToggle.checked
+      );
       outcome = { data: data };
     } catch (error) {
       outcome = { error: error };

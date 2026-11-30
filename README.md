@@ -31,6 +31,16 @@ AI assistant for IIT Palakkad (`iitpkd.ac.in`), combining **Hybrid Retrieval-Aug
    - **WhatsApp Cloud API (`asgi.py`, `whatsapp/`):** Meta webhook verification (`GET /webhook`), optional `X-Hub-Signature-256` verification, sliding-window rate limiting (`backend/utils/rate_limiter.py`), WhatsApp Markdown formatting, and 3800-char chunked replies (`POST /webhook`).
    - **Streamlit UI (`app.py`) & Terminal CLI (`main.py`):** Live telemetry sidebar in Streamlit; ticking `LoadingIndicator` + `'clear'` memory reset in CLI.
 
+6. **Optional Moodle Course Materials (`backend/utils/moodle.py`, `asgi.py`)**
+   - Students can connect their own read-only Moodle Web Services token and choose when a question uses their enrolled-course materials.
+   - Moodle tokens are encrypted in the user database with `MOODLE_TOKEN_ENCRYPTION_KEY`; keep that key stable and private. Use HTTPS in deployment.
+   - Moodle administrators must enable a read-only service for `core_webservice_get_site_info`, `core_enrol_get_users_courses`, and `core_course_get_contents`, and issue a token for each student. Configure `MOODLE_BASE_URL` and generate the encryption key with:
+     ```bash
+     python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+     ```
+   - Graded Moodle assignments, quizzes, and workshops are excluded from retrieval. The assistant is instructed to explain concepts and guide reasoning rather than provide submission-ready answers, whether or not Moodle is selected. This is a model-level policy, not a replacement for institutional academic-integrity controls.
+   - Disconnecting removes the locally stored token from this app; it does not revoke the token in Moodle. Revoke a token from Moodle if it may have been exposed.
+
 ---
 
 ## 2. Quick Start
@@ -38,6 +48,7 @@ AI assistant for IIT Palakkad (`iitpkd.ac.in`), combining **Hybrid Retrieval-Aug
 ```bash
 cp .env.example .env
 # Fill PINECONE_API_KEY, GOOGLE_API_KEY, and GROQ_API_KEY (unless using a gemini-* model)
+# Optional Moodle setup: see section 1 above; never commit the Moodle encryption key.
 
 python -m venv .venv
 source .venv/bin/activate

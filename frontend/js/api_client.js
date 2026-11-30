@@ -15,11 +15,12 @@ class ApiClient {
     return data;
   }
 
-  sendMessage(text, sessionId, forceWeb) {
+  sendMessage(text, sessionId, forceWeb, useMoodle = false) {
     return this._postJson(API_CHAT_URL, {
       message: text,
       session_id: sessionId,
       force_web: forceWeb,
+      use_moodle: useMoodle,
     });
   }
 
@@ -67,5 +68,17 @@ class ApiClient {
 
   logout() {
     return this._postJson(API_AUTH_LOGOUT_URL, {});
+  }
+
+  getMoodleStatus() {
+    return this._getJson(API_MOODLE_STATUS_URL);
+  }
+
+  connectMoodle(token) {
+    return this._postJson(API_MOODLE_CONNECT_URL, { token: token });
+  }
+
+  disconnectMoodle() {
+    return this._postJson(API_MOODLE_DISCONNECT_URL, {});
   }
 }

@@ -132,6 +132,13 @@ AUTH_COOKIE_SECURE = os.getenv("AUTH_COOKIE_SECURE", "false").strip().lower() ==
 AUTH_DB_PATH = os.getenv("AUTH_DB_PATH", str(PROJECT_ROOT / "data" / "users.db"))
 
 # ---------------------------------------------------------------------------
+# Moodle integration
+# ---------------------------------------------------------------------------
+MOODLE_BASE_URL = os.getenv("MOODLE_BASE_URL", "https://lms.iitpkd.ac.in").rstrip("/")
+MOODLE_TOKEN_ENCRYPTION_KEY = os.getenv("MOODLE_TOKEN_ENCRYPTION_KEY", "")
+MOODLE_REQUEST_TIMEOUT_SECONDS = int(os.getenv("MOODLE_REQUEST_TIMEOUT_SECONDS", "10"))
+
+# ---------------------------------------------------------------------------
 # WhatsApp Meta API settings
 # ---------------------------------------------------------------------------
 WHATSAPP_TOKEN = os.getenv("WHATSAPP_TOKEN")
