@@ -1,0 +1,169 @@
+class App {
+  // The controller: it listens to the user, then asks the store, the api
+  // and the views to do their own jobs.
+
+  constructor() {
+    this._store = new SessionStore();
+    this._api = new ApiClient();
+    this._elements = this._findElements();
+    this._sidebar = new SidebarView(this._elements.sessionList, {
+      onSelect: (sessionId) => this._handleSelect(sessionId),
+      onDelete: (sessionId) => this._handleDelete(sessionId),
+    });
+    this._chat = new ChatView(this._elements.chatLog, {
+      onFeedback: (index, rating) => this._handleFeedback(index, rating),
+      onSuggestion: (text) => this._handleSend(text),
+    });
+    this._isSending = false;
+  }
+
+  start() {
+    this._bindEvents();
+    this._renderAll();
+    this._elements.queryInput.focus();
+  }
+
+  // ---------- setup ----------
+
+  _findElements() {
+    const found = {};
+    Object.keys(ELEMENT_IDS).forEach((name) => {
+      found[name] = document.getElementById(ELEMENT_IDS[name]);
+    });
+    return found;
+  }
+
+  _bindEvents() {
+    this._elements.chatForm.addEventListener("submit", (event) => {
+      event.preventDefault();
+      this._handleSend(this._elements.queryInput.value);
+    });
+    this._elements.newChatButton.addEventListener("click", () => this._handleNewChat());
+    this._elements.menuButton.addEventListener("click", () => this._toggleSidebar());
+  }
+
+  // ---------- drawing ----------
+
+  _renderSidebar() {
+    const active = this._store.getActive();
+    this._sidebar.render(this._store.getAll(), active.id);
+    this._elements.chatTitle.textContent = active.title;
+  }
+
+  _renderAll() {
+    this._renderSidebar();
+    this._chat.showSession(this._store.getActive());
+  }
+
+  _toggleSidebar() {
+    this._elements.sidebar.classList.toggle("open");
+  }
+
+  _closeSidebar() {
+    this._elements.sidebar.classList.remove("open");
+  }
+
+  _setSending(isSending) {
+    this._isSending = isSending;
+    this._elements.sendButton.disabled = isSending;
+    this._elements.queryInput.disabled = isSending;
+    if (!isSending) this._elements.queryInput.focus();
+  }
+
+  _isActiveSession(sessionId) {
+    return this._store.getActive().id === sessionId;
+  }
+
+  _describeError(error) {
+    return error instanceof TypeError ? NETWORK_ERROR_TEXT : error.message;
+  }
+
+  _buildAssistantMessage(data) {
+    return {
+      role: ROLE_ASSISTANT,
+      text: data.answer || NO_RESPONSE_TEXT,
+      sources: data.sources || [],
+      queryId: data.query_id === undefined ? null : data.query_id,
+      escalated: Boolean(data.escalated),
+      rating: RATING_NONE,
+    };
+  }
+
+  // ---------- user actions ----------
+
+  _handleNewChat() {
+    this._store.createSession();
+    this._renderAll();
+    this._closeSidebar();
+    this._elements.queryInput.focus();
+  }
+
+  _handleSelect(sessionId) {
+    this._store.setActive(sessionId);
+    this._renderAll();
+    this._closeSidebar();
+    this._elements.queryInput.focus();
+  }
+
+  _handleDelete(sessionId) {
+    if (!confirm(DELETE_CONFIRM_TEXT)) return;
+    this._api.clearSession(sessionId);
+    this._store.deleteSession(sessionId);
+    this._renderAll();
+  }
+
+  _handleFeedback(messageIndex, rating) {
+    const session = this._store.getActive();
+    const message = session.messages[messageIndex];
+    if (!message || message.queryId === null) return;
+    this._store.updateMessage(session.id, messageIndex, { rating: rating });
+    this._api.sendFeedback(message.queryId, rating).catch((error) => {
+      console.warn("Could not send feedback:", error);
+    });
+  }
+
+  async _handleSend(rawText) {
+    const text = rawText.trim();
+    if (!text || this._isSending) return;
+
+    // Remember WHICH chat asked, in case the user switches chats while waiting.
+    const sessionId = this._store.getActive().id;
+    this._setSending(true);
+    this._elements.queryInput.value = "";
+
+    const userMessage = { role: ROLE_USER, text: text };
+    const userIndex = this._store.addMessage(sessionId, userMessage);
+    this._chat.appendMessage(userMessage, userIndex);
+    this._renderSidebar();
+    this._chat.showLoading();
+
+    let outcome;
+    try {
+      const data = await this._api.sendMessage(text, sessionId, this._elements.forceWebToggle.checked);
+      outcome = { data: data };
+    } catch (error) {
+      outcome = { error: error };
+    }
+
+    this._chat.hideLoading();
+    this._setSending(false);
+    if (outcome.error) {
+      this._showFailure(sessionId, outcome.error);
+    } else {
+      this._saveAndShowAnswer(sessionId, outcome.data);
+    }
+  }
+
+  _saveAndShowAnswer(sessionId, data) {
+    const message = this._buildAssistantMessage(data);
+    const index = this._store.addMessage(sessionId, message);
+    if (this._isActiveSession(sessionId)) this._chat.appendMessage(message, index);
+    this._renderSidebar();
+  }
+
+  _showFailure(sessionId, error) {
+    if (this._isActiveSession(sessionId)) this._chat.appendNotice(this._describeError(error));
+  }
+}
+
+document.addEventListener("DOMContentLoaded", () => new App().start());

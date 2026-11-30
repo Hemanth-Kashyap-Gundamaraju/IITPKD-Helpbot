@@ -1,0 +1,41 @@
+class ApiClient {
+  // Talks to the FastAPI routes. When we add login, the login token
+  // gets added in _postJson() and nowhere else.
+
+  async _postJson(url, body) {
+    const response = await fetch(url, {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify(body),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      throw new Error(data.detail || data.message || REQUEST_FAILED_TEXT);
+    }
+    return data;
+  }
+
+  sendMessage(text, sessionId, forceWeb) {
+    return this._postJson(API_CHAT_URL, {
+      message: text,
+      session_id: sessionId,
+      force_web: forceWeb,
+    });
+  }
+
+  sendFeedback(queryId, rating) {
+    return this._postJson(API_FEEDBACK_URL, {
+      query_id: queryId,
+      rating: rating,
+      platform: FEEDBACK_PLATFORM,
+    });
+  }
+
+  async clearSession(sessionId) {
+    try {
+      await this._postJson(API_CLEAR_SESSION_URL, { session_id: sessionId });
+    } catch (error) {
+      console.warn("Could not clear bot memory for this chat:", error);
+    }
+  }
+}

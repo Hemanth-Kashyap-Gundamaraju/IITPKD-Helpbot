@@ -5,6 +5,7 @@ from typing import Optional
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 import config
@@ -16,7 +17,19 @@ from backend.utils.rate_limiter import SlidingWindowRateLimiter
 from whatsapp.whatsapp_sender import WhatsAppSender, extract_incoming_text_message
 from whatsapp.whatsapp_utils import verify_webhook_signature
 
+# ---------------------------------------------------------------------------
+# GLOBAL SETTINGS
+# ---------------------------------------------------------------------------
+FRONTEND_FOLDER = config.PROJECT_ROOT / "frontend"
+FRONTEND_INDEX = FRONTEND_FOLDER / "index.html"
+STATIC_URL_PATH = "/static"
+STATIC_ROUTE_NAME = "static"
+
 app = FastAPI(title="IITPKD Helpbot API", version="1.0.0")
+
+
+
+(app)
 
 app.add_middleware(
     CORSMiddleware,
@@ -25,8 +38,24 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+def _mount_static_files(app_instance):
+    """
+    Description: Lets the browser download the css and js files from the
+        frontend folder at /static/... (skipped if the folder is missing).
+    Inputs: app_instance (the FastAPI app). Reads globals FRONTEND_FOLDER,
+        STATIC_URL_PATH, STATIC_ROUTE_NAME.
+    Outputs: no return value.
+    Dependencies: uses fastapi.staticfiles.StaticFiles.
+    Utilities: called once when asgi.py loads.
+    """
+    if FRONTEND_FOLDER.exists():
+        app_instance.mount(
+            STATIC_URL_PATH,
+            StaticFiles(directory=FRONTEND_FOLDER),
+            name=STATIC_ROUTE_NAME,
+        )
 
-FRONTEND_INDEX = config.PROJECT_ROOT / "frontend" / "index.html"
+_mount_static_files(app)
 
 _pipeline: Optional[HelpbotPipeline] = None
 _pipeline_lock = threading.Lock()
