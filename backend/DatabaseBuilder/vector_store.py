@@ -12,6 +12,7 @@ from backend.utils.chunk_id_utils import (
 from backend.utils.chunking_utils import chunk_documents
 from backend.utils.embeddings_utils import get_embeddings
 from backend.utils.pinecone_index_utils import fetch_stored_hashes, get_or_create_index
+from backend.utils.corpus_utils import sync_documents_into_corpus
 
 # ---------------------------------------------------------------------------
 # GLOBAL SETTINGS
@@ -101,26 +102,8 @@ def _print_summary(chunks, uploaded_count):
 
 
 def _persist_corpus_locally(chunks):
-    """Saves text chunks and metadata locally to data/chunks_corpus.json for BM25 sparse search."""
-    try:
-        data_dir = config.PROJECT_ROOT / "data"
-        data_dir.mkdir(parents=True, exist_ok=True)
-        corpus_path = data_dir / "chunks_corpus.json"
-
-        serializable = [
-            {
-                "page_content": c.page_content,
-                "metadata": c.metadata,
-            }
-            for c in chunks
-        ]
-
-        with open(corpus_path, "w", encoding="utf-8") as f:
-            json.dump(serializable, f, indent=2, ensure_ascii=False)
-        print(f"[INFO] Persisted {len(serializable)} chunks to {corpus_path}")
-    except Exception as e:
-        print(f"[WARN] Could not persist corpus locally: {e}")
-
+    """Merges the website chunks into data/chunks_corpus.json without removing other sources (e.g. PDFs)."""
+    sync_documents_into_corpus(chunks)
 
 def _build_vector_db(chunks, embeddings):
     """
