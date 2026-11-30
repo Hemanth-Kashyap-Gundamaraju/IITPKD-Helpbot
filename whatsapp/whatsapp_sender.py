@@ -29,9 +29,9 @@ class WhatsAppSender:
         Inputs: to (recipient phone number), text (message body). Reads
             self.token, self.phone_number_id.
         Outputs: returns the httpx.Response object. No globals changed.
-        Dependencies: calls _build_whatsapp_send_url(), _build_whatsapp_headers(),
-            _build_whatsapp_payload(); uses httpx.AsyncClient.
-        Utilities: called by whatsapp_webhook().
+        Dependencies: calls build_whatsapp_send_url(), build_whatsapp_headers(),
+            build_whatsapp_payload(); uses httpx.AsyncClient.
+            Utilities: called by whatsapp_webhook().
         """
         url = build_whatsapp_send_url(self.phone_number_id)
         headers = build_whatsapp_headers(self.token)

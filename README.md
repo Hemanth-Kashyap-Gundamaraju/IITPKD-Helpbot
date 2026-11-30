@@ -122,7 +122,6 @@ Everything except the two keys above is optional. The defaults are:
 | `CHUNK_SIZE` / `CHUNK_OVERLAP` | `1000` / `150` | Chunk settings used at ingestion. |
 | `INGESTION_BATCH_SIZE` | `50` | Chunks uploaded at a time. |
 | `INGESTION_BATCH_PAUSE` | `65` | Seconds to wait between batches (Gemini rate limit). |
-| `INGESTION_SKIP_EXISTING` | `false` | `true` = skip chunks already in Pinecone (use to resume). |
 | `SCRAPER_BASE_URL` | `https://iitpkd.ac.in/` | Where the crawl starts. |
 | `SCRAPER_DISCOVERY_MAX_PAGES` | `25` | Max links the crawler collects while discovering. |
 | `SCRAPER_TARGET_MAX_PAGES` | `100` | Max pages that are scraped. |
@@ -149,7 +148,7 @@ Good to know:
 
 - `update_database.py` is slow on purpose: it uploads 50 chunks, then waits 65 seconds, and repeats.
 - Running it again is safe. Every chunk has a fixed id, so Pinecone **replaces** old chunks instead of adding copies.
-- **Gemini free tier allows about 1000 embedding requests per day.** If you hit the limit, the script stops with a clear message. Set `INGESTION_SKIP_EXISTING=true` in `.env` and run it again after the quota resets. Set it back to `false` once the first full load is done, otherwise changed pages will not update.
+- **Gemini free tier allows about 1000 embedding requests per day.** If you hit the limit, the script stops with a clear message. Just run `update_database.py` again after the quota resets. Chunks that did not change are skipped automatically, so it carries on where it stopped and changed pages still update.
 - Only ingest the PDFs that are valid *today*. Old and new bus schedules in the same index will confuse the answers.
 - To wipe the index and start fresh: `python reset_index.py` (it asks you to type `yes`).
 - To see what is in Pinecone and what a search returns: `python debug_retrieval.py`.
@@ -277,7 +276,7 @@ Open `backend/utils/escalation.py`. Each rule is a pattern and the message to se
 
 | What you see | Why | What to do |
 |---|---|---|
-| `429 RESOURCE_EXHAUSTED` (embedding) | Gemini daily free quota used up | Wait for the reset (about a day) or turn on billing. Resume with `INGESTION_SKIP_EXISTING=true`. |
+| `429 RESOURCE_EXHAUSTED` (embedding) | Gemini daily free quota used up |Wait for the reset (about a day) or turn on billing, then run update_database.py again. |
 | "I don't have verified information about that..." for everything | The Pinecone index is empty or has no matching pages | Run `python debug_retrieval.py`, then `update_database.py`. |
 | `No module named 'backend.something'` | The file is missing, in the wrong folder, or its name has a typo | Check with `ls backend/`. Restart the app after adding a file. |
 | `PINECONE_API_KEY must be set` | `.env` is missing or you are in the wrong folder | Run from the project folder and check `.env`. |

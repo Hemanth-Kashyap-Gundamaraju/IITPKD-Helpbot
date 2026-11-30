@@ -110,37 +110,6 @@ def format_docs(docs):
             break
     return CHUNK_SEPARATOR.join(clean_chunks)
 
-def format_docs(docs):
-    """
-    Description: Formats retrieved context documents into one text block,
-        separated by blank lines, ready to drop into the prompt template.
-        Pure transformation - promoted to module level (it used to be
-        duplicated as a private nested function inside both this file and
-        backend/vector_store.py) so there is only one copy in the project.
-    Inputs: docs (list of Document objects). No globals read.
-    Outputs: returns a single string. No globals changed.
-    Dependencies: none.
-    Utilities: called by build_rag_chain().
-    """
-    docs_text = []
-    clean_count = 0
-    for doc in docs:
-        content = doc.page_content
-        source = doc.metadata.get("source", "Unknown Source")
-        
-        # Hard-filter the recurring junk navigation chunks (skip filter for PDFs)
-        if not source.lower().endswith(".pdf"):
-            if content.count('\n') > 15 or "Englishहिन्दी" in content:
-                continue
-        docs_text.append(f"Content:\n{content}\nSource: {source}")
-        
-        # Only take the top 7 clean chunks
-        clean_count += 1
-        if clean_count >= 7:
-            break
-            
-    return "\n\n---\n\n".join(docs_text)
-
 
 def _build_retriever_from_existing_store():
     """
@@ -165,12 +134,12 @@ def _build_retriever_from_existing_store():
     )
 def _build_llm():
     """
-    Description: Creates the Groq chat model with the output-length cap
+    Description: Creates the Gemini chat model with the output-length cap
         applied. Pulled into its own function so build_rag_chain() doesn't
         have to know *how* the LLM is configured, just that it needs one.
     Inputs: none. Reads global config.LLM_MODEL_NAME, config.LLM_TEMPERATURE,
         config.LLM_MAX_OUTPUT_TOKENS.
-    Outputs: returns a ChatGroq instance. No globals changed.
+    Outputs: returns a ChatGoogleGenerativeAI instance. No globals changed.
     Dependencies: uses langchain_google_genai.ChatGoogleGenerativeAI.
     Utilities: called by build_rag_chain().
     """
@@ -179,7 +148,7 @@ def _build_llm():
         temperature=config.LLM_TEMPERATURE,
         max_tokens=config.LLM_MAX_OUTPUT_TOKENS,
     )
-
+    
 def build_rag_chain(retriever=None):
     """
     Description: Builds the RAG chain that takes a user question, retrieves
