@@ -82,11 +82,20 @@ class HelpbotPipeline:
 
         if fallback_llm is not None:
             self.fallback_llm = fallback_llm
+            self.utility_llm = fallback_llm
         else:
             try:
-                self.fallback_llm = build_llm(config.LLM_FALLBACK_MODEL_NAME, max_retries=1)
+                self.fallback_llm = build_llm(config.LLM_FALLBACK_MODEL_NAME, max_retries=0)
             except Exception:
                 self.fallback_llm = self.llm
+            # High-RPM utility model for rewrites, summaries, and 3rd-tier burst overflow
+            if config.GROQ_API_KEY and config.LLM_MODEL_NAME != "qwen/qwen3.8-27b":
+                try:
+                    self.utility_llm = build_llm("qwen/qwen3.8-27b", max_retries=0)
+                except Exception:
+                    self.utility_llm = self.fallback_llm
+            else:
+                self.utility_llm = self.fallback_llm
 
         if cache is not None:
             self.cache = cache
@@ -102,7 +111,7 @@ class HelpbotPipeline:
         self.escalation = escalation or get_escalation_handler()
         self.memory = memory or SessionMemoryManager(
             max_recent_turns=config.CHAT_HISTORY_MAX_MESSAGES,
-            summarizer_fn=build_llm_summarizer(self.fallback_llm),
+            summarizer_fn=build_llm_summarizer(self.utility_llm),
             ttl_seconds=config.CHAT_HISTORY_TTL_SECONDS,
             max_sessions=config.CHAT_HISTORY_MAX_SESSIONS,
             max_message_chars=config.CHAT_HISTORY_MESSAGE_MAX_CHARS,
@@ -340,6 +349,11 @@ class HelpbotPipeline:
                 try:
                     return clean_llm_response(self.fallback_llm.invoke(formatted_prompt))
                 except Exception as exc:
+                    if attempt == 0 and getattr(self, "utility_llm", None) not in (None, self.fallback_llm, self.llm):
+                        try:
+                            return clean_llm_response(self.utility_llm.invoke(formatted_prompt))
+                        except Exception:
+                            pass
                     delay = self._extract_retry_delay(exc)
                     if delay is not None and attempt < 2:
                         time.sleep(delay)
@@ -354,6 +368,11 @@ class HelpbotPipeline:
                 try:
                     return clean_llm_response(await self.fallback_llm.ainvoke(formatted_prompt))
                 except Exception as exc:
+                    if attempt == 0 and getattr(self, "utility_llm", None) not in (None, self.fallback_llm, self.llm):
+                        try:
+                            return clean_llm_response(await self.utility_llm.ainvoke(formatted_prompt))
+                        except Exception:
+                            pass
                     delay = self._extract_retry_delay(exc)
                     if delay is not None and attempt < 2:
                         await asyncio.sleep(delay)
@@ -385,7 +404,7 @@ class HelpbotPipeline:
             )
 
         chat_history = self.memory.get_history(session_id)
-        standalone_q = contextualize_query(clean_q, chat_history, llm=self.fallback_llm)
+        standalone_q = contextualize_query(clean_q, chat_history, llm=self.utility_llm)
         unresolved_followup = (
             needs_contextual_rewrite(clean_q, chat_history) and standalone_q == clean_q
         )
@@ -472,7 +491,7 @@ class HelpbotPipeline:
 
         chat_history = self.memory.get_history(session_id)
         standalone_q = await asyncio.to_thread(
-            contextualize_query, clean_q, chat_history, self.fallback_llm
+            contextualize_query, clean_q, chat_history, self.utility_llm
         )
         unresolved_followup = (
             needs_contextual_rewrite(clean_q, chat_history) and standalone_q == clean_q
