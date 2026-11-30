@@ -164,3 +164,13 @@ def test_semantic_cache_blocks_conflicting_qualifiers():
     assert qual_cache.get("what are mess dinner timings?") is None
     qual_cache.put("cse syllabus", "CSE courses")
     assert qual_cache.get("mme syllabus") is None
+def test_put_survives_a_readonly_database(monkeypatch, tmp_path):
+    cache = SemanticResponseCache(db_path=str(tmp_path / "c.db"))
+
+    def fail(*args):
+        raise sqlite3.OperationalError("attempt to write a readonly database")
+
+    monkeypatch.setattr(cache, "_save_db_entry", fail)
+    cache.put("q", "a")
+    assert cache.get("q") == "a"
+    

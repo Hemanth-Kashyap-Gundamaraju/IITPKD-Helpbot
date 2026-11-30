@@ -32,6 +32,7 @@ STRICT_DISJOINT_TOKENS: Set[str] = {
 MUTUALLY_EXCLUSIVE_GROUPS: List[Set[str]] = [
     {"first", "next", "last"},
 ]
+CACHE_DISK_FAILED_MESSAGE = "[WARN] Cache disk write failed (the memory cache still works): {error}"
 
 
 def has_conflicting_qualifiers(query_a: str, query_b: str) -> bool:
@@ -173,6 +174,22 @@ class SemanticResponseCache:
                 ),
             )
             conn.commit()
+    def _run_disk_step(self, step, *args):
+        """
+        Description: Runs one disk action (save or delete). If the disk
+            refuses (for example a read-only database), it only prints a
+            warning, because the cache in memory still works and the user
+            must still get the answer.
+        Inputs: step (a method), args (what to give it). Reads global
+            CACHE_DISK_FAILED_MESSAGE.
+        Outputs: no return value.
+        Dependencies: uses sqlite3.Error.
+        Utilities: called by get_with_meta() and put().
+        """
+        try:
+            step(*args)
+        except sqlite3.Error as error:
+            print(CACHE_DISK_FAILED_MESSAGE.format(error=error))
 
     @staticmethod
     def _normalize_question(question: str) -> str:
@@ -242,7 +259,7 @@ class SemanticResponseCache:
             self._misses += 1
 
         if expired_keys:
-            self._delete_db_keys(expired_keys)
+            self._run_disk_step(self._delete_db_keys, expired_keys)
         return None
 
     def get(self, question: str) -> Optional[str]:
@@ -290,8 +307,8 @@ class SemanticResponseCache:
             self._cache[key] = entry
 
         if evicted_key:
-            self._delete_db_keys([evicted_key])
-        self._save_db_entry(key, entry)
+            self._run_disk_step(self._delete_db_keys, [evicted_key])
+        self._run_disk_step(self._save_db_entry, key, entry)
 
     def stats(self) -> Dict[str, Any]:
         with self._lock:
