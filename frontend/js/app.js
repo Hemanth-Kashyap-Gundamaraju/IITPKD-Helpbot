@@ -48,6 +48,8 @@ class App {
     });
     this._elements.newChatButton.addEventListener("click", () => this._handleNewChat());
     this._elements.menuButton.addEventListener("click", () => this._toggleSidebar());
+    window.addEventListener("resize", () => this._syncSidebarToggle());
+    this._syncSidebarToggle();
   }
 
   // ---------- login ----------
@@ -125,11 +127,30 @@ class App {
   }
 
   _toggleSidebar() {
-    this._elements.sidebar.classList.toggle("open");
+    if (window.matchMedia("(max-width: 820px)").matches) {
+      this._elements.sidebar.classList.toggle("open");
+    } else {
+      this._elements.layout.classList.toggle("sidebar-collapsed");
+    }
+    this._syncSidebarToggle();
+  }
+
+  _syncSidebarToggle() {
+    const isMobile = window.matchMedia("(max-width: 820px)").matches;
+    const isExpanded = isMobile
+      ? this._elements.sidebar.classList.contains("open")
+      : !this._elements.layout.classList.contains("sidebar-collapsed");
+    const button = this._elements.menuButton;
+    button.setAttribute("aria-expanded", String(isExpanded));
+    button.setAttribute("aria-label", isExpanded ? "Hide chats" : "Show chats");
+    button.textContent = isExpanded ? "Hide chats" : "Chats";
+    const target = isExpanded ? this._elements.sidebarToggleSlot : this._elements.topbar;
+    if (button.parentElement !== target) target.appendChild(button);
   }
 
   _closeSidebar() {
     this._elements.sidebar.classList.remove("open");
+    this._syncSidebarToggle();
   }
 
   _setSending(isSending) {

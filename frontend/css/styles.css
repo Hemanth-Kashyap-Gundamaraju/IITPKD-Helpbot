@@ -38,11 +38,24 @@ button { font: inherit; color: inherit; cursor: pointer; }
   flex-direction: column;
   padding: 18px 14px;
   flex-shrink: 0;
+  transition: width 0.2s, padding 0.2s;
+}
+.layout.sidebar-collapsed .sidebar {
+  flex: 0 0 0;
+  width: 0;
+  min-width: 0;
+  padding-left: 0;
+  padding-right: 0;
+  border-right: 0;
+  overflow: hidden;
 }
 
-.brand { padding: 0 6px 16px; }
+.sidebar-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; padding-bottom: 16px; }
+.brand { min-width: 0; padding: 0 6px; }
 .brand h1 { font-family: Georgia, "Times New Roman", serif; font-size: 1.2rem; font-weight: 600; }
 .brand p { color: var(--ink-soft); font-size: 0.85rem; }
+#sidebar-toggle-slot { flex-shrink: 0; }
+.sidebar-header .menu-button { padding: 5px 8px; }
 
 .new-chat {
   border: 1px solid var(--accent);
@@ -107,7 +120,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 }
 .topbar-title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .menu-button {
-  display: none;
+  display: block;
   background: none;
   border: 1px solid var(--line);
   border-radius: var(--radius);
@@ -202,6 +215,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
     transform: translateX(-100%);
     transition: transform 0.2s;
   }
+  .layout.sidebar-collapsed .sidebar { flex: 0 0 var(--sidebar-width); width: var(--sidebar-width); padding: 18px 14px; border-right: 1px solid var(--line); }
   .sidebar.open { transform: translateX(0); }
   .menu-button { display: block; }
   .topbar, .chat-log, .composer-area { padding-left: 14px; padding-right: 14px; }

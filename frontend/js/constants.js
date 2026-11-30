@@ -31,11 +31,14 @@ const FEEDBACK_PLATFORM = "web";
 
 // Ids of the elements in index.html
 const ELEMENT_IDS = {
+  layout: "layout",
   sidebar: "sidebar",
+  sidebarToggleSlot: "sidebar-toggle-slot",
   newChatButton: "new-chat-button",
   sessionList: "session-list",
   authArea: "auth-area",
   menuButton: "menu-button",
+  topbar: "topbar",
   chatTitle: "chat-title",
   chatLog: "chat-log",
   chatForm: "chat-form",

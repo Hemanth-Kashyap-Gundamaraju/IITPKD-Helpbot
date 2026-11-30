@@ -7,11 +7,14 @@
   <link rel="stylesheet" href="/static/css/styles.css" />
 </head>
 <body>
-  <div class="layout">
+  <div class="layout" id="layout">
     <aside class="sidebar" id="sidebar">
-      <div class="brand">
-        <h1>IIT Palakkad</h1>
-        <p>Student Assistant</p>
+      <div class="sidebar-header">
+        <div class="brand">
+          <h1>IIT Palakkad</h1>
+          <p>Student Assistant</p>
+        </div>
+        <div id="sidebar-toggle-slot"></div>
       </div>
       <button type="button" class="new-chat" id="new-chat-button">New chat</button>
       <nav class="session-list" id="session-list" aria-label="Your chats"></nav>
@@ -19,8 +22,8 @@
     </aside>
 
     <main class="main">
-      <header class="topbar">
-        <button type="button" class="menu-button" id="menu-button">Chats</button>
+      <header class="topbar" id="topbar">
+        <button type="button" class="menu-button" id="menu-button" aria-controls="sidebar" aria-expanded="true">Chats</button>
         <span class="topbar-title" id="chat-title"></span>
       </header>
 
