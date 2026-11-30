@@ -34,6 +34,7 @@ const ELEMENT_IDS = {
   sidebar: "sidebar",
   newChatButton: "new-chat-button",
   sessionList: "session-list",
+  authArea: "auth-area",
   menuButton: "menu-button",
   chatTitle: "chat-title",
   chatLog: "chat-log",
@@ -64,3 +65,20 @@ const FEEDBACK_HELPFUL_LABEL = "Helpful";
 const FEEDBACK_REPORT_LABEL = "Report";
 const DELETE_LABEL = "Delete chat";
 const DELETE_CONFIRM_TEXT = "Delete this chat?";
+// ---- Login ----
+const API_AUTH_CONFIG_URL = "/auth/config";
+const API_AUTH_ME_URL = "/auth/me";
+const API_AUTH_GOOGLE_URL = "/auth/google";
+const API_AUTH_LOGOUT_URL = "/auth/logout";
+const GUEST_OWNER_KEY = "guest";
+const GOOGLE_WAIT_ATTEMPTS = 40;
+const GOOGLE_WAIT_INTERVAL_MS = 250;
+const GOOGLE_BUTTON_OPTIONS = { theme: "outline", size: "large", text: "signin_with", width: 230 };
+const SIGN_IN_HINT_TEXT = "Sign in with your smail account to keep your chats separate.";
+const SIGN_IN_LOADING_TEXT = "Loading sign-in...";
+const SIGN_OUT_LABEL = "Sign out";
+const GOOGLE_LOAD_FAILED_TEXT = "Google sign-in could not load. You can still chat as a guest.";
+const LOGIN_FAILED_TEXT = "Sign-in failed. Please try again.";
+const LOGIN_DISABLED_TEXT = "Sign-in is not set up on this server. You can still chat as a guest.";
+const GUEST_CHAT_MIGRATION_FAILED_TEXT =
+  "Some guest chats could not be moved to your account. They remain available in guest mode.";

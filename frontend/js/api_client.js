@@ -38,4 +38,34 @@ class ApiClient {
       console.warn("Could not clear bot memory for this chat:", error);
     }
   }
+    async _getJson(url) {
+    const response = await fetch(url);
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      throw new Error(data.detail || data.message || REQUEST_FAILED_TEXT);
+    }
+    return data;
+  }
+
+  getAuthConfig() {
+    return this._getJson(API_AUTH_CONFIG_URL);
+  }
+
+  async getCurrentUser() {
+    try {
+      const data = await this._getJson(API_AUTH_ME_URL);
+      return data.user || null;
+    } catch (error) {
+      return null;
+    }
+  }
+
+  async loginWithGoogle(credential) {
+    const data = await this._postJson(API_AUTH_GOOGLE_URL, { credential: credential });
+    return data.user;
+  }
+
+  logout() {
+    return this._postJson(API_AUTH_LOGOUT_URL, {});
+  }
 }

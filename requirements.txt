@@ -17,3 +17,5 @@ bs4
 httpx
 streamlit
 pypdf
+google-auth
+

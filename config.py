@@ -113,6 +113,23 @@ CHAT_HISTORY_MAX_MESSAGES = int(os.getenv("CHAT_HISTORY_MAX_MESSAGES", "4"))
 CHAT_HISTORY_TTL_SECONDS = int(os.getenv("CHAT_HISTORY_TTL_SECONDS", "1800"))
 CHAT_HISTORY_MAX_SESSIONS = int(os.getenv("CHAT_HISTORY_MAX_SESSIONS", "1000"))
 CHAT_HISTORY_MESSAGE_MAX_CHARS = int(os.getenv("CHAT_HISTORY_MESSAGE_MAX_CHARS", "500"))
+# ---------------------------------------------------------------------------
+# Login settings
+# ---------------------------------------------------------------------------
+# Comma-separated email domains allowed to log in. Add "iitpkd.ac.in" later if staff should log in too.
+AUTH_ALLOWED_EMAIL_DOMAINS = tuple(
+    domain.strip().lower()
+    for domain in os.getenv("AUTH_ALLOWED_EMAIL_DOMAINS", "smail.iitpkd.ac.in").split(",")
+    if domain.strip()
+)
+# True = Google must also say the account belongs to that domain (the "hd" claim).
+AUTH_REQUIRE_HOSTED_DOMAIN = os.getenv("AUTH_REQUIRE_HOSTED_DOMAIN", "true").strip().lower() == "true"
+GOOGLE_CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID", "")
+AUTH_COOKIE_NAME = os.getenv("AUTH_COOKIE_NAME", "iitpkd_login")
+AUTH_TOKEN_TTL_SECONDS = int(os.getenv("AUTH_TOKEN_TTL_SECONDS", str(7 * 24 * 3600)))
+# Keep false on localhost. Set to true when the site runs on https.
+AUTH_COOKIE_SECURE = os.getenv("AUTH_COOKIE_SECURE", "false").strip().lower() == "true"
+AUTH_DB_PATH = os.getenv("AUTH_DB_PATH", str(PROJECT_ROOT / "data" / "users.db"))
 
 # ---------------------------------------------------------------------------
 # WhatsApp Meta API settings

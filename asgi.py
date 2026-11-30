@@ -16,7 +16,11 @@ from backend.utils.cache_utils import get_response_cache
 from backend.utils.rate_limiter import SlidingWindowRateLimiter
 from whatsapp.whatsapp_sender import WhatsAppSender, extract_incoming_text_message
 from whatsapp.whatsapp_utils import verify_webhook_signature
+import asyncio
 
+from backend.utils.auth_utils import build_user_id, is_allowed_login
+from backend.utils.google_login import verify_google_credential
+from backend.utils.user_store import get_user_store
 # ---------------------------------------------------------------------------
 # GLOBAL SETTINGS
 # ---------------------------------------------------------------------------
@@ -238,3 +242,179 @@ async def get_analytics():
         "corpus_chunks": get_corpus_size(),
         "recent_queries": logger.get_recent_queries(limit=15),
     }
+# ---------------------------------------------------------------------------
+# LOGIN SETTINGS
+# ---------------------------------------------------------------------------
+AUTH_STATUS_OK = "success"
+AUTH_CLAIM_EMAIL = "email"
+AUTH_CLAIM_NAME = "name"
+AUTH_COOKIE_SAMESITE = "lax"
+AUTH_COOKIE_PATH = "/"
+AUTH_HTTP_BAD_PROOF = 401
+AUTH_HTTP_REFUSED = 403
+AUTH_HTTP_UNAVAILABLE = 503
+LOGIN_NOT_SET_UP_TEXT = "Login is not set up on this server."
+LOGIN_BAD_PROOF_TEXT = "Could not verify the Google login."
+LOGIN_GOOGLE_DOWN_TEXT = "Could not reach Google. Please try again."
+LOGIN_REFUSED_TEMPLATE = "Please sign in with your {domains} account."
+
+
+class GoogleLoginRequest(BaseModel):
+    """
+    Description: The JSON body of /auth/google: the proof that the Google
+        button gave to the browser.
+    Inputs (constructor): credential (string).
+    Utilities: used by auth_google().
+    """
+    credential: str
+
+
+def _get_login_token(request):
+    """
+    Description: Reads the login ticket from the browser's cookie.
+    Inputs: request (FastAPI Request). Reads global config.AUTH_COOKIE_NAME.
+    Outputs: returns a string, or None if there is no cookie.
+    Dependencies: none.
+    Utilities: called by _get_current_user() and auth_logout().
+    """
+    return request.cookies.get(config.AUTH_COOKIE_NAME)
+
+
+def _get_current_user(request):
+    """
+    Description: Finds who is logged in for this request.
+    Inputs: request (FastAPI Request).
+    Outputs: returns a user dict, or None for a guest.
+    Dependencies: calls _get_login_token(), get_user_store().
+    Utilities: called by auth_me().
+    """
+    return get_user_store().get_user_by_token(_get_login_token(request))
+
+
+def _build_user_payload(user):
+    """
+    Description: Picks the user fields that are safe to send to the browser.
+    Inputs: user (dict).
+    Outputs: returns a dict with user_id, email and name.
+    Dependencies: none.
+    Utilities: called by auth_me() and auth_google().
+    """
+    return {"user_id": user["user_id"], "email": user["email"], "name": user["name"]}
+
+
+def _build_refused_message():
+    """
+    Description: Builds the "wrong account" message from the allowed domains.
+    Inputs: none. Reads global LOGIN_REFUSED_TEMPLATE, config.AUTH_ALLOWED_EMAIL_DOMAINS.
+    Outputs: returns a string.
+    Dependencies: none.
+    Utilities: called by auth_google().
+    """
+    return LOGIN_REFUSED_TEMPLATE.format(domains=" or ".join(config.AUTH_ALLOWED_EMAIL_DOMAINS))
+
+
+def _set_login_cookie(response, token):
+    """
+    Description: Puts the login ticket in the browser's cookie. JavaScript
+        cannot read this cookie (httponly), which protects it.
+    Inputs: response (a response object), token (string). Reads globals
+        AUTH_COOKIE_SAMESITE, AUTH_COOKIE_PATH and the config.AUTH_* settings.
+    Outputs: no return value.
+    Dependencies: none.
+    Utilities: called by auth_google().
+    """
+    response.set_cookie(
+        key=config.AUTH_COOKIE_NAME,
+        value=token,
+        max_age=config.AUTH_TOKEN_TTL_SECONDS,
+        httponly=True,
+        secure=config.AUTH_COOKIE_SECURE,
+        samesite=AUTH_COOKIE_SAMESITE,
+        path=AUTH_COOKIE_PATH,
+    )
+
+
+def _clear_login_cookie(response):
+    """
+    Description: Removes the login cookie from the browser.
+    Inputs: response (a response object). Reads global AUTH_COOKIE_PATH.
+    Outputs: no return value.
+    Dependencies: none.
+    Utilities: called by auth_logout().
+    """
+    response.delete_cookie(key=config.AUTH_COOKIE_NAME, path=AUTH_COOKIE_PATH)
+
+
+async def _verify_google_proof(credential):
+    """
+    Description: Checks the Google proof without blocking other requests.
+        A bad proof gives 401. If Google cannot be reached it gives 503.
+    Inputs: credential (string). Reads the LOGIN_* texts and AUTH_HTTP_* codes.
+    Outputs: returns the claims (dict). Raises HTTPException on failure.
+    Dependencies: calls verify_google_credential() in a thread.
+    Utilities: called by auth_google().
+    """
+    try:
+        return await asyncio.to_thread(verify_google_credential, credential)
+    except ValueError as error:
+        print(f"[WARN] Google proof rejected: {error}")
+        raise HTTPException(status_code=AUTH_HTTP_BAD_PROOF, detail=LOGIN_BAD_PROOF_TEXT)
+    except Exception as error:
+        print(f"[WARN] Google verification failed: {error}")
+        raise HTTPException(status_code=AUTH_HTTP_UNAVAILABLE, detail=LOGIN_GOOGLE_DOWN_TEXT)
+
+
+def _save_logged_in_user(claims):
+    """
+    Description: Saves (or updates) the user who just logged in.
+    Inputs: claims (dict). Reads globals AUTH_CLAIM_EMAIL, AUTH_CLAIM_NAME.
+    Outputs: returns a user dict {user_id, email, name}.
+    Dependencies: calls build_user_id(), get_user_store().
+    Utilities: called by auth_google().
+    """
+    user = {
+        "user_id": build_user_id(claims),
+        "email": str(claims[AUTH_CLAIM_EMAIL]).strip().lower(),
+        "name": claims.get(AUTH_CLAIM_NAME) or "",
+    }
+    get_user_store().save_user(user["user_id"], user["email"], user["name"])
+    return user
+
+
+@app.get("/auth/config")
+async def auth_config():
+    """Tells the browser if login is set up, and which client id the Google button must use."""
+    return {"enabled": bool(config.GOOGLE_CLIENT_ID), "client_id": config.GOOGLE_CLIENT_ID}
+
+
+@app.get("/auth/me")
+async def auth_me(request: Request):
+    """Tells the browser who is logged in ({"user": null} for a guest)."""
+    user = _get_current_user(request)
+    return {"user": _build_user_payload(user) if user else None}
+
+
+@app.post("/auth/google")
+async def auth_google(payload: GoogleLoginRequest):
+    """Checks the Google proof, allows only the right email domains, and starts a login."""
+    if not config.GOOGLE_CLIENT_ID:
+        raise HTTPException(status_code=AUTH_HTTP_UNAVAILABLE, detail=LOGIN_NOT_SET_UP_TEXT)
+
+    claims = await _verify_google_proof(payload.credential)
+    if not is_allowed_login(claims):
+        raise HTTPException(status_code=AUTH_HTTP_REFUSED, detail=_build_refused_message())
+
+    user = _save_logged_in_user(claims)
+    token = get_user_store().create_login_token(user["user_id"])
+    response = JSONResponse({"user": _build_user_payload(user)})
+    _set_login_cookie(response, token)
+    return response
+
+
+@app.post("/auth/logout")
+async def auth_logout(request: Request):
+    """Ends the login: removes the ticket from the database and the cookie from the browser."""
+    get_user_store().delete_token(_get_login_token(request))
+    response = JSONResponse({"status": AUTH_STATUS_OK})
+    _clear_login_cookie(response)
+    return response

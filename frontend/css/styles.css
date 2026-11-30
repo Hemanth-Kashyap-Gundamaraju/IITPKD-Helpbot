@@ -56,7 +56,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 }
 .new-chat:hover { background: var(--accent-soft); }
 
-.session-list { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
+.session-list { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
 .session-row { display: flex; align-items: center; border-radius: var(--radius); }
 .session-row:hover { background: rgba(0, 0, 0, 0.05); }
 .session-row.active { background: var(--accent-soft); }
@@ -87,7 +87,14 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .session-row.active .session-delete,
 .session-delete:focus-visible { opacity: 1; }
 .session-delete:hover { color: var(--danger); }
-
+.auth-area { flex-shrink: 0; border-top: 1px solid var(--line); padding-top: 12px; margin-top: 10px; font-size: 0.85rem; }
+.auth-area:empty { display: none; }
+.auth-hint { color: var(--ink-soft); margin-bottom: 8px; }
+.auth-user { display: flex; flex-direction: column; gap: 2px; }
+.auth-name { font-weight: 600; }
+.auth-email { color: var(--ink-soft); word-break: break-all; }
+.auth-sign-out { background: none; border: none; padding: 0; margin-top: 6px; color: var(--accent); text-decoration: underline; text-align: left; }
+.auth-notice { color: var(--danger); margin-top: 6px; }
 /* ---------- Main area ---------- */
 .main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 
@@ -198,4 +205,5 @@ button { font: inherit; color: inherit; cursor: pointer; }
   .sidebar.open { transform: translateX(0); }
   .menu-button { display: block; }
   .topbar, .chat-log, .composer-area { padding-left: 14px; padding-right: 14px; }
+
 }

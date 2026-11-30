@@ -2,17 +2,24 @@ class SessionStore {
   // Saves and loads chats in the browser. When we add login, ONLY this
   // file changes (it will save on the server instead).
 
-  constructor() {
+  constructor(ownerKey) {
+    this._ownerKey = ownerKey || GUEST_OWNER_KEY;
     this._sessions = this._loadSessions();
     this._activeId = this._loadActiveId();
     this._ensureValidActiveSession();
+  }
+
+  // Guests keep the old keys, so chats made before login stay visible.
+  _storageKey(baseKey) {
+    if (this._ownerKey === GUEST_OWNER_KEY) return baseKey;
+    return `${baseKey}:${this._ownerKey}`;
   }
 
   // ---------- private helpers ----------
 
   _loadSessions() {
     try {
-      const raw = localStorage.getItem(STORAGE_KEY_SESSIONS);
+      const raw = localStorage.getItem(this._storageKey(STORAGE_KEY_SESSIONS));
       const parsed = raw ? JSON.parse(raw) : [];
       return Array.isArray(parsed) ? parsed : [];
     } catch (error) {
@@ -22,7 +29,7 @@ class SessionStore {
 
   _loadActiveId() {
     try {
-      return localStorage.getItem(STORAGE_KEY_ACTIVE_SESSION);
+      return localStorage.getItem(this._storageKey(STORAGE_KEY_ACTIVE_SESSION));
     } catch (error) {
       return null;
     }
@@ -30,10 +37,12 @@ class SessionStore {
 
   _saveAll() {
     try {
-      localStorage.setItem(STORAGE_KEY_SESSIONS, JSON.stringify(this._sessions));
-      localStorage.setItem(STORAGE_KEY_ACTIVE_SESSION, this._activeId || "");
+      localStorage.setItem(this._storageKey(STORAGE_KEY_SESSIONS), JSON.stringify(this._sessions));
+      localStorage.setItem(this._storageKey(STORAGE_KEY_ACTIVE_SESSION), this._activeId || "");
+      return true;
     } catch (error) {
       console.error("Could not save chats:", error);
+      return false;
     }
   }
 
@@ -71,7 +80,7 @@ class SessionStore {
   }
 
   _ensureValidActiveSession() {
-    if (this.getById(this._activeId)) return;
+    if (this.getById(this._activeId)) return true;
     const newest = this.getAll()[0];
     if (newest) {
       this._activeId = newest.id;
@@ -80,7 +89,7 @@ class SessionStore {
       this._sessions.push(fresh);
       this._activeId = fresh.id;
     }
-    this._saveAll();
+    return this._saveAll();
   }
 
   // ---------- public methods ----------
@@ -95,6 +104,30 @@ class SessionStore {
 
   getActive() {
     return this.getById(this._activeId);
+  }
+
+  moveChatsTo(ownerKey) {
+    if (ownerKey === this._ownerKey) return true;
+
+    const chats = this._sessions.filter((session) => session.messages.length > 0);
+    if (chats.length === 0) return true;
+
+    const target = new SessionStore(ownerKey);
+    const targetIds = new Set(target._sessions.map((session) => session.id));
+    target._sessions.push(...chats.filter((session) => !targetIds.has(session.id)));
+
+    const activeChat = chats.find((session) => session.id === this._activeId);
+    if (activeChat) target._activeId = activeChat.id;
+    target._trimOldSessions();
+    if (!target._saveAll()) return false;
+
+    const retainedIds = new Set(target._sessions.map((session) => session.id));
+    const movedIds = new Set(chats.filter((session) => retainedIds.has(session.id)).map((session) => session.id));
+    this._sessions = this._sessions.filter((session) => !movedIds.has(session.id));
+    if (movedIds.has(this._activeId)) this._activeId = null;
+
+    const sourceSaved = this._ensureValidActiveSession();
+    return sourceSaved && movedIds.size === chats.length;
   }
 
   setActive(sessionId) {
@@ -144,4 +177,5 @@ class SessionStore {
     this._ensureValidActiveSession();
     this._saveAll();
   }
+
 }

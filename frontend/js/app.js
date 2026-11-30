@@ -3,8 +3,9 @@ class App {
   // and the views to do their own jobs.
 
   constructor() {
-    this._store = new SessionStore();
     this._api = new ApiClient();
+    this._user = null;
+    this._store = new SessionStore(GUEST_OWNER_KEY);
     this._elements = this._findElements();
     this._sidebar = new SidebarView(this._elements.sessionList, {
       onSelect: (sessionId) => this._handleSelect(sessionId),
@@ -14,13 +15,20 @@ class App {
       onFeedback: (index, rating) => this._handleFeedback(index, rating),
       onSuggestion: (text) => this._handleSend(text),
     });
+    this._auth = new AuthView(this._elements.authArea, {
+      onCredential: (credential) => this._handleCredential(credential),
+      onSignOut: () => this._handleSignOut(),
+    });
     this._isSending = false;
   }
 
-  start() {
+  async start() {
     this._bindEvents();
+    await this._restoreLogin();
     this._renderAll();
+    this._renderAuth();
     this._elements.queryInput.focus();
+    await this._setUpGoogle();
   }
 
   // ---------- setup ----------
@@ -42,7 +50,68 @@ class App {
     this._elements.menuButton.addEventListener("click", () => this._toggleSidebar());
   }
 
+  // ---------- login ----------
+
+  async _restoreLogin() {
+    const user = await this._api.getCurrentUser();
+    this._applyUser(user);
+  }
+
+  _applyUser(user) {
+    // Each person gets their own store, so chats are not mixed.
+    this._user = user;
+    this._store = new SessionStore(user ? user.user_id : GUEST_OWNER_KEY);
+  }
+
+  async _setUpGoogle() {
+    if (!this._user) this._auth.showLoading();
+    try {
+      const settings = await this._api.getAuthConfig();
+      if (!settings.enabled) {
+        this._auth.showNotice(LOGIN_DISABLED_TEXT);
+        return;
+      }
+      await this._auth.prepareGoogle(settings.client_id);
+      this._renderAuth();
+    } catch (error) {
+      this._auth.showNotice(GOOGLE_LOAD_FAILED_TEXT);
+    }
+  }
+
+  async _handleCredential(credential) {
+    try {
+      const user = await this._api.loginWithGoogle(credential);
+      const guestChatsMoved = this._store.moveChatsTo(user.user_id);
+      this._applyUser(user);
+      this._renderAll();
+      this._renderAuth();
+      if (!guestChatsMoved) this._auth.showNotice(GUEST_CHAT_MIGRATION_FAILED_TEXT);
+    } catch (error) {
+      this._renderAuth();
+      this._auth.showNotice(error.message || LOGIN_FAILED_TEXT);
+    }
+  }
+
+  async _handleSignOut() {
+    try {
+      await this._api.logout();
+    } catch (error) {
+      console.warn("Could not sign out on the server:", error);
+    }
+    this._applyUser(null);
+    this._renderAll();
+    this._renderAuth();
+  }
+
   // ---------- drawing ----------
+
+  _renderAuth() {
+    if (this._user) {
+      this._auth.showSignedIn(this._user);
+    } else {
+      this._auth.showSignedOut();
+    }
+  }
 
   _renderSidebar() {
     const active = this._store.getActive();

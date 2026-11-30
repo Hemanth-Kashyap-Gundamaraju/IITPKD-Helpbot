@@ -1,6 +1,9 @@
 import re
 from typing import List
+from backend.utils.bm25 import STOPWORDS
 
+MAX_REWRITE_LENGTH = 300
+REFUSAL_WORD = "apologize"
 INSTITUTE_ABBREVIATIONS = {
     "iitpkd": "IIT Palakkad",
     "cse": "Computer Science and Engineering",
@@ -131,6 +134,26 @@ def needs_contextual_rewrite(query: str, chat_history: str) -> bool:
         return True
     return bool(FOLLOWUP_HINTS.search(query))
 
+def _content_words(text: str) -> set:
+    """Returns the important words of a text (no 'the', 'is', 'and', etc.)."""
+    return {w for w in re.findall(r"\w+", text.lower()) if w not in STOPWORDS}
+
+
+def _shares_a_word(original: str, rewritten: str) -> bool:
+    """True if the rewrite keeps at least one important word of the original."""
+    original_words = _content_words(original)
+    if not original_words:
+        return True  # e.g. "who is he?" has no important words, so we cannot check
+    return bool(original_words & _content_words(rewritten))
+
+
+def _is_good_rewrite(original: str, rewritten: str) -> bool:
+    """Decides if the LLM's rewrite is safe to use."""
+    if not rewritten or len(rewritten) > MAX_REWRITE_LENGTH:
+        return False
+    if REFUSAL_WORD in rewritten.lower():
+        return False
+    return _shares_a_word(original, rewritten)
 
 def contextualize_query(query: str, chat_history: str, llm=None) -> str:
     """
@@ -153,7 +176,7 @@ def contextualize_query(query: str, chat_history: str, llm=None) -> str:
     try:
         res = llm.invoke(prompt)
         rewritten = clean_llm_response(res).strip().strip('"').strip("'")
-        if rewritten and len(rewritten) <= 300 and "apologize" not in rewritten.lower():
+        if _is_good_rewrite(query, rewritten):
             return rewritten
     except Exception:
         pass

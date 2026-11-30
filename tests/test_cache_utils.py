@@ -1,6 +1,6 @@
 import time
 from backend.utils.cache_utils import ResponseCache, SemanticResponseCache
-
+import sqlite3
 
 def test_cache_put_and_get():
     cache = ResponseCache()
@@ -174,3 +174,4 @@ def test_put_survives_a_readonly_database(monkeypatch, tmp_path):
     cache.put("q", "a")
     assert cache.get("q") == "a"
     
+
