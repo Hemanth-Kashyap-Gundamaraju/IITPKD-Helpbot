@@ -202,11 +202,12 @@ def retrieve_hybrid_docs(
     seen_dense = set()
     if dense_retriever is not None:
         for sq in sub_queries:
+            dense_q = expand_institute_query(sq) if len(sub_queries) > 1 or sq == question else sq
             try:
                 if hasattr(dense_retriever, "invoke"):
-                    hits = dense_retriever.invoke(sq)
+                    hits = dense_retriever.invoke(dense_q)
                 elif hasattr(dense_retriever, "get_relevant_documents"):
-                    hits = dense_retriever.get_relevant_documents(sq)
+                    hits = dense_retriever.get_relevant_documents(dense_q)
                 else:
                     hits = []
             except Exception as err:

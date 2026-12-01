@@ -75,3 +75,23 @@ def test_url_metadata_boost():
     s_match = score_content_relevance("director profile", "Profile details here", source="https://iitpkd.ac.in/director-1")
     s_plain = score_content_relevance("director profile", "Profile details here", source="https://iitpkd.ac.in/misc")
     assert s_match > s_plain
+
+
+def test_filter_and_rerank_keeps_distinct_pages_with_shared_site_header():
+    shared_banner = (
+        "Page: Welcome | Mehta Family School of Data Science and Artificial Intelligence | IIT Palakkad "
+        "+91 491 2091201 mfsdsai@iitpkd.ac.in Department of Data Science "
+    )
+    docs = [
+        DummyDoc(
+            shared_banner + "Admissions and academic calendar overview for postgraduate students at IIT Palakkad.",
+            "https://mfsdsai.iitpkd.ac.in/index.php",
+        ),
+        DummyDoc(
+            shared_banner + "Core Faculty list includes Dr. Garima Shakya, Dr. Koninika Pal, and Dr. Mrinal Kanti Das.",
+            "https://mfsdsai.iitpkd.ac.in/faculty.php",
+        ),
+    ]
+    reranked = filter_and_rerank_docs("data science faculty", docs, top_k=5)
+    assert len(reranked) == 2
+    assert any("faculty.php" in d.metadata["source"] for d in reranked)

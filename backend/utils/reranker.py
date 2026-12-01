@@ -129,7 +129,11 @@ def filter_and_rerank_docs(
         source = metadata.get("source", "")
         title = metadata.get("title", "")
 
-        sig = " ".join(content.split()[:20])
+        # Build deduplication signature from the chunk body/tail rather than the first
+        # words alone, because pages across the same subdomain often share an identical
+        # multi-word site header before distinct page content begins.
+        words = content.split()
+        sig = " ".join(words[30:55] + words[-25:]) if len(words) > 45 else " ".join(words)
         if sig in seen_sigs:
             continue
         seen_sigs.add(sig)

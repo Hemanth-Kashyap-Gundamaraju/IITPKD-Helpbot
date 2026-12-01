@@ -1,5 +1,5 @@
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Dict, List, Optional, Tuple
 from backend.utils.time_utils import get_institute_now
 
@@ -100,6 +100,21 @@ def is_bus_query(question: str) -> bool:
     return bool(re.search(r"\b(bus|buses|shuttle)\b", question.lower()))
 
 
+def _format_time_periods(times: List[Tuple[int, int]]) -> str:
+    """Groups departure times into Morning, Afternoon, and Evening/Night blocks for accurate LLM reading."""
+    morning = [_fmt_time(h, m) for h, m in times if h < 12]
+    afternoon = [_fmt_time(h, m) for h, m in times if 12 <= h < 18]
+    evening = [_fmt_time(h, m) for h, m in times if h >= 18]
+    parts = []
+    if morning:
+        parts.append(f"Morning (<12 PM): {', '.join(morning)}")
+    if afternoon:
+        parts.append(f"Afternoon (12-5:59 PM): {', '.join(afternoon)}")
+    if evening:
+        parts.append(f"Evening/Night (6 PM+): {', '.join(evening)}")
+    return " | ".join(parts)
+
+
 def get_structured_bus_context(now: Optional[datetime] = None) -> str:
     """
     Renders the complete, cleanly labeled official IIT Palakkad bus timetable
@@ -107,9 +122,15 @@ def get_structured_bus_context(now: Optional[datetime] = None) -> str:
     without parsing fragmented PDF chunks.
     """
     now = now or get_institute_now()
+    tmrw = now + timedelta(days=1)
+    _, today_label = _day_bucket(now.weekday())
+    _, tmrw_label = _day_bucket(tmrw.weekday())
     lines = [
-        f"Official IIT Palakkad Bus Schedule (effective 07/Aug/2026)",
-        f"Current IST time: {now.strftime('%A, %Y-%m-%d %I:%M %p').lstrip('0')}",
+        "Official IIT Palakkad Bus Schedule (effective 07/Aug/2026)",
+        (
+            f"Current IST time: {now.strftime('%A, %Y-%m-%d %I:%M %p').lstrip('0')} ({today_label}) | "
+            f"Tomorrow: {tmrw.strftime('%A, %Y-%m-%d')} ({tmrw_label})"
+        ),
     ]
     labels = {
         "weekday": "Working Days (Monday to Friday)",
@@ -117,8 +138,8 @@ def get_structured_bus_context(now: Optional[datetime] = None) -> str:
         "sunday": "Sundays",
     }
     for bucket, label in labels.items():
-        n2s = ", ".join(_fmt_time(h, m) for h, m in INTERCAMPUS_SCHEDULES[bucket]["nila_to_sahyadri"])
-        s2n = ", ".join(_fmt_time(h, m) for h, m in INTERCAMPUS_SCHEDULES[bucket]["sahyadri_to_nila"])
+        n2s = _format_time_periods(INTERCAMPUS_SCHEDULES[bucket]["nila_to_sahyadri"])
+        s2n = _format_time_periods(INTERCAMPUS_SCHEDULES[bucket]["sahyadri_to_nila"])
         lines.append(f"\n[{label} — Intercampus Buses]")
         lines.append(f"- Nila -> Sahyadri: {n2s}")
         lines.append(f"- Sahyadri -> Nila: {s2n}")
