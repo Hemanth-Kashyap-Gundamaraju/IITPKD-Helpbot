@@ -209,7 +209,7 @@ def test_pipeline_end_to_end_and_cache_hit(monkeypatch, tmp_path):
     assert "hostelmanager@iitpkd.ac.in" in esc["answer"]
 
 
-def test_deterministic_bus_schedule_resolver():
+def test_deterministic_bus_schedule_resolver(tmp_path):
     from datetime import datetime
     from backend.utils.bus_schedule import resolve_bus_query
 
@@ -232,11 +232,33 @@ def test_deterministic_bus_schedule_resolver():
     sat_ev = resolve_bus_query("next bus from nila to sahyadri", now=datetime(2026, 11, 28, 18, 45))
     assert "7:00 PM" in sat_ev and "7:30 PM" in sat_ev
 
-    explicit_tmrw = resolve_bus_query(
-        "next bus to nila from sahayadri after 10:07 am tmrw",
-        now=datetime(2026, 12, 1, 4, 50),
+    # ALL bus queries inside HelpbotPipeline (simple & constrained) use the LLM + full structured timetable
+    from backend.utils.bus_schedule import get_structured_bus_context
+
+    captured_prompts = []
+
+    class CapturingBusLLM:
+        def invoke(self, text):
+            captured_prompts.append(str(text))
+            return SimpleNamespace(content="Next Sahyadri to Nila bus after 10:07 AM tomorrow is at 10:20 AM.")
+
+    bus_pipe = HelpbotPipeline(
+        retriever=FakeRetriever([]),
+        llm=CapturingBusLLM(),
+        fallback_llm=CapturingBusLLM(),
+        cache=SemanticResponseCache(db_path=str(tmp_path / "bus_cache.db")),
+        logger=QueryLogger(db_path=str(tmp_path / "bus_ana.db")),
+        memory=SessionMemoryManager(),
+        enable_web_fallback=False,
     )
-    assert "tomorrow (Wednesday)" in explicit_tmrw and "10:20 AM" in explicit_tmrw and "10:45 AM" in explicit_tmrw
+    simple_bus = bus_pipe.run("when is next bus to nila in the evening", session_id="s_bus", platform="test")
+    assert "Official IIT Palakkad Bus Schedule" in captured_prompts[0]
+    assert simple_bus["sources"] == ["https://iitpkd.ac.in/sites/default/files/2026-08/1591d7d7-ad08-41d7-88ca-25658c145acc.pdf"]
+
+    bus_res = bus_pipe.run("next bus to nila from sahayadri after 10:07 am tmrw", session_id="s_bus", platform="test")
+    assert "10:20 AM" in bus_res["answer"]
+    assert "Official IIT Palakkad Bus Schedule" in captured_prompts[-1]
+    assert "10:20 AM" in get_structured_bus_context()
 
 
 def test_fastapi_endpoints_integration(monkeypatch, tmp_path):

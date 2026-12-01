@@ -16,10 +16,16 @@ class LinkDiscoverer:
         self.visited_urls = set()
 
     def _is_worth_crawling(self, full_url: str) -> bool:
-        netloc = urlparse(full_url).netloc.lower()
+        parsed = urlparse(full_url)
+        if parsed.scheme not in ("http", "https"):
+            return False
+        netloc = parsed.netloc.lower()
         if netloc != self.base_domain and not netloc.endswith("." + self.base_domain):
             return False
-        if full_url.lower().endswith(config.SCRAPER_SKIP_EXTENSIONS):
+        path_lower = parsed.path.lower()
+        if full_url.lower().endswith(config.SCRAPER_SKIP_EXTENSIONS) or path_lower.endswith(config.SCRAPER_SKIP_EXTENSIONS):
+            return False
+        if any(skip in path_lower for skip in ("/user/login", "/wp-login", "/wp-admin")):
             return False
         if full_url in self.discovered_urls:
             return False
@@ -33,10 +39,15 @@ class LinkDiscoverer:
         )
         if response.status_code != 200:
             return
+        if "text/html" not in response.headers.get("Content-Type", ""):
+            return
 
         soup = BeautifulSoup(response.text, "html.parser")
         for anchor in soup.find_all("a", href=True):
-            full_url = urljoin(self.base_url, anchor["href"]).split("#")[0].rstrip("/")
+            href = anchor["href"].strip()
+            if not href or href.startswith(("#", "mailto:", "tel:", "javascript:")):
+                continue
+            full_url = urljoin(page_url, href).split("#")[0].rstrip("/")
             if self._is_worth_crawling(full_url):
                 self.discovered_urls.add(full_url)
                 self.urls_to_crawl.append(full_url)

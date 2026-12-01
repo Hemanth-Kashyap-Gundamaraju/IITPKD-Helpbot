@@ -60,3 +60,10 @@ def test_split_answer_and_sources_handles_inline_sources_line():
     body, urls = split_answer_and_sources(text)
     assert body == "Auto drivers list."
     assert urls == ["https://rizwans-campus-hub.vercel.app/", "https://iitpkd.ac.in/programs"]
+
+
+def test_split_answer_and_sources_strips_lenticular_brackets_and_markdown():
+    text = "Google recruits here 【https://cdc.iitpkd.ac.in/report.pdf】.\n\nSources:\n- 【https://cdc.iitpkd.ac.in/report.pdf】\n- https://iitpkd.ac.in/current-programs*"
+    body, urls = split_answer_and_sources(text)
+    assert body == "Google recruits here."
+    assert urls == ["https://cdc.iitpkd.ac.in/report.pdf", "https://iitpkd.ac.in/current-programs"]

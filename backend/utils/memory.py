@@ -47,11 +47,11 @@ class ConversationBufferSummary:
 
         parts = [self.summary] if self.summary else []
         for u, a in overflow:
-            short_a = a[:160].replace("\n", " ")
+            short_a = a[:400].replace("\n", " ")
             parts.append(f"Q: {u} -> A: {short_a}")
         joined = " | ".join(parts)
-        if len(joined) > 800:
-            joined = "..." + joined[-797:]
+        if len(joined) > 1500:
+            joined = "..." + joined[-1497:]
         self.summary = joined
 
     def format_history(self) -> str:

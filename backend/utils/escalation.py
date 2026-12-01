@@ -21,7 +21,7 @@ class EscalationHandler:
                 "(Room 101, Bageshri Block, Nila Campus) at +91 491 209 2271 / 2270, "
                 "Dr. Manu Mohan at 9400500832, or medical@iitpkd.ac.in."
             ),
-            r"\b(ragging|harassment)\b": (
+            r"\b(ragg(?:ing|ed|s)?|harass(?:ment|ed|ing)?)\b": (
                 "To report incidents of ragging or harassment, contact the Anti-Ragging Squad immediately at antiragging@iitpkd.ac.in or call the 24x7 helpline 1800-180-5522."
             ),
         }

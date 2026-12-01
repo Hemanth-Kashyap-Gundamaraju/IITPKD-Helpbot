@@ -27,6 +27,7 @@ def test_escalation_handler():
     response = handler.check_escalation("someone is ragging me in hostel")
     assert response is not None
     assert "antiragging" in response
+    assert handler.check_escalation("seniors ragged me") is not None
 
     # Medical emergency escalates; informational medical facility query does not
     assert handler.check_escalation("I need a doctor, medical emergency") is not None

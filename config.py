@@ -38,6 +38,17 @@ TARGET_URLS = [
     "https://iitpkd.ac.in/history",
     "https://iitpkd.ac.in/news/reins-iit-palakkad-change-hands",
     "https://mme.iitpkd.ac.in/",
+    "https://cse.iitpkd.ac.in/faculty/",
+    "https://ee.iitpkd.ac.in/faculty",
+    "https://ce.iitpkd.ac.in/faculty",
+    "https://iitpkd.ac.in/ds",
+    "https://iitpkd.ac.in/hss",
+    "https://mfsdsai.iitpkd.ac.in/",
+    "https://mfsdsai.iitpkd.ac.in/administration.php",
+    "https://mfsdsai.iitpkd.ac.in/faculty.php",
+    "https://mfsdsai.iitpkd.ac.in/about.php",
+    "https://mfsdsai.iitpkd.ac.in/btechdse.php",
+    "https://mfsdsai.iitpkd.ac.in/dualdegree.php",
     "https://iitpkd.ac.in/tenders",
     "https://iitpkd.ac.in/hostels",
     "https://iitpkd.ac.in/scholarships-and-financial-assistance",
@@ -46,12 +57,41 @@ TARGET_URLS = [
     "https://cdc.iitpkd.ac.in/page/placement-report-2023",
 ]
 
+ECOSYSTEM_SITE_ROOTS = [
+    "https://iitpkd.ac.in/",
+    "https://cse.iitpkd.ac.in/",
+    "https://ee.iitpkd.ac.in/",
+    "https://ce.iitpkd.ac.in/",
+    "https://me.iitpkd.ac.in/",
+    "https://mme.iitpkd.ac.in/",
+    "https://mfsdsai.iitpkd.ac.in/",
+    "https://math.iitpkd.ac.in/",
+    "https://essence.iitpkd.ac.in/",
+    "https://cdc.iitpkd.ac.in/",
+    "https://cif.iitpkd.ac.in/",
+    "https://icsr.iitpkd.ac.in/",
+    "https://pgadmit.iitpkd.ac.in/",
+    "https://resap.iitpkd.ac.in/",
+    "https://facap.iitpkd.ac.in/",
+    "https://ir.iitpkd.ac.in/",
+    "https://lib.iitpkd.ac.in/",
+    "https://core.iitpkd.ac.in/",
+    "https://gscoe.iitpkd.ac.in/",
+    "https://cet.iitpkd.ac.in/",
+    "https://joinus.iitpkd.ac.in/",
+    "https://techin-iitpkd.org/",
+    "https://iptif.tech/",
+    "https://cci-iitpkd.github.io/",
+    "https://mathcircle.iitpkd.ac.in/",
+]
+
 DEFAULT_SCRAPER_BASE_URL = TARGET_URLS[0]
 SCRAPER_BASE_URL = os.getenv("SCRAPER_BASE_URL", DEFAULT_SCRAPER_BASE_URL)
 SCRAPER_DISCOVERY_MAX_PAGES = int(os.getenv("SCRAPER_DISCOVERY_MAX_PAGES", "25"))
 SCRAPER_TARGET_MAX_PAGES = int(os.getenv("SCRAPER_TARGET_MAX_PAGES", "100"))
+SCRAPER_SITE_MAX_PAGES = int(os.getenv("SCRAPER_SITE_MAX_PAGES", "25"))
 SCRAPER_REQUEST_TIMEOUT = int(os.getenv("SCRAPER_REQUEST_TIMEOUT", "10"))
-SCRAPER_SKIP_EXTENSIONS = (".pdf", ".jpg", ".jpeg", ".png", ".zip", ".docx")
+SCRAPER_SKIP_EXTENSIONS = (".pdf", ".jpg", ".jpeg", ".png", ".zip", ".docx", ".xlsx", ".pptx", ".csv", ".doc", ".xml")
 SCRAPER_HEADERS = {
     "User-Agent": os.getenv("SCRAPER_USER_AGENT", DEFAULT_SCRAPER_USER_AGENT)
 }
@@ -71,12 +111,12 @@ PINECONE_API_KEY = os.getenv("PINECONE_API_KEY")
 if not PINECONE_API_KEY:
     raise RuntimeError("PINECONE_API_KEY must be set in environment")
 
-RETRIEVER_FETCH_K = int(os.getenv("RETRIEVER_FETCH_K", "50"))
-RETRIEVER_TOP_K = int(os.getenv("RETRIEVER_TOP_K", "6"))
+RETRIEVER_FETCH_K = int(os.getenv("RETRIEVER_FETCH_K", "60"))
+RETRIEVER_TOP_K = int(os.getenv("RETRIEVER_TOP_K", "10"))
 
 GOOGLE_API_KEY = os.getenv("GOOGLE_API_KEY")
 EMBEDDING_MODEL_NAME = os.getenv("EMBEDDING_MODEL_NAME", "models/gemini-embedding-2")
-SEMANTIC_CACHE_THRESHOLD = float(os.getenv("SEMANTIC_CACHE_THRESHOLD", "0.94"))
+SEMANTIC_CACHE_THRESHOLD = float(os.getenv("SEMANTIC_CACHE_THRESHOLD", "0.98"))
 
 VECTOR_DB_RETRY_ATTEMPTS = int(os.getenv("VECTOR_DB_RETRY_ATTEMPTS", "4"))
 VECTOR_DB_RETRY_SLEEP_BASE = float(os.getenv("VECTOR_DB_RETRY_SLEEP_BASE", "4"))
@@ -84,9 +124,9 @@ VECTOR_DB_RETRY_SLEEP_JITTER_MIN = float(os.getenv("VECTOR_DB_RETRY_SLEEP_JITTER
 VECTOR_DB_RETRY_SLEEP_JITTER_MAX = float(os.getenv("VECTOR_DB_RETRY_SLEEP_JITTER_MAX", "3"))
 
 # Upload in batches to stay within Gemini embedding free-tier quotas (~100 RPM)
-INGESTION_BATCH_SIZE = int(os.getenv("INGESTION_BATCH_SIZE", "50"))
-INGESTION_RATE_LIMIT_COOLDOWN = int(os.getenv("INGESTION_RATE_LIMIT_COOLDOWN", "60"))
-INGESTION_BATCH_PAUSE = int(os.getenv("INGESTION_BATCH_PAUSE", "65"))
+INGESTION_BATCH_SIZE = int(os.getenv("INGESTION_BATCH_SIZE", "90"))
+INGESTION_RATE_LIMIT_COOLDOWN = int(os.getenv("INGESTION_RATE_LIMIT_COOLDOWN", "65"))
+INGESTION_BATCH_PAUSE = int(os.getenv("INGESTION_BATCH_PAUSE", "62"))
 INGESTION_SKIP_EXISTING = os.getenv("INGESTION_SKIP_EXISTING", "false").strip().lower() == "true"
 
 # ---------------------------------------------------------------------------
@@ -107,13 +147,13 @@ TIMEZONE_OFFSET_MINUTES = int(os.getenv("TIMEZONE_OFFSET_MINUTES", "330"))
 # ---------------------------------------------------------------------------
 # Rate limiting & Chat memory settings
 # ---------------------------------------------------------------------------
-RATE_LIMIT_MAX_REQUESTS = int(os.getenv("RATE_LIMIT_MAX_REQUESTS", "30"))
+RATE_LIMIT_MAX_REQUESTS = int(os.getenv("RATE_LIMIT_MAX_REQUESTS", "150"))
 RATE_LIMIT_WINDOW_SECONDS = int(os.getenv("RATE_LIMIT_WINDOW_SECONDS", "3600"))
 
-CHAT_HISTORY_MAX_MESSAGES = int(os.getenv("CHAT_HISTORY_MAX_MESSAGES", "4"))
+CHAT_HISTORY_MAX_MESSAGES = int(os.getenv("CHAT_HISTORY_MAX_MESSAGES", "6"))
 CHAT_HISTORY_TTL_SECONDS = int(os.getenv("CHAT_HISTORY_TTL_SECONDS", "1800"))
 CHAT_HISTORY_MAX_SESSIONS = int(os.getenv("CHAT_HISTORY_MAX_SESSIONS", "1000"))
-CHAT_HISTORY_MESSAGE_MAX_CHARS = int(os.getenv("CHAT_HISTORY_MESSAGE_MAX_CHARS", "500"))
+CHAT_HISTORY_MESSAGE_MAX_CHARS = int(os.getenv("CHAT_HISTORY_MESSAGE_MAX_CHARS", "1500"))
 # ---------------------------------------------------------------------------
 # Login settings
 # ---------------------------------------------------------------------------

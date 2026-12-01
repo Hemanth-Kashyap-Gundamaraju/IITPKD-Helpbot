@@ -6,7 +6,9 @@ MAX_REWRITE_LENGTH = 300
 REFUSAL_WORD = "apologize"
 INSTITUTE_ABBREVIATIONS = {
     "iitpkd": "IIT Palakkad",
+    "cs": "Computer Science and Engineering",
     "cse": "Computer Science and Engineering",
+    "hod": "Head of Department Head",
     "ds": "Data Science and Engineering",
     "dse": "Data Science and Engineering",
     "ee": "Electrical Engineering",

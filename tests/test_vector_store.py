@@ -13,6 +13,7 @@ class FakeChunk:
 
 def test_is_quota_error_true_for_google_quota_message():
     assert vector_store._is_quota_error(Exception("429 RESOURCE_EXHAUSTED. You exceeded...")) is True
+    assert vector_store._is_quota_error(Exception("Error embedding content: 429 You exceeded your current quota")) is True
 
 
 def test_is_quota_error_false_for_other_errors():

@@ -43,8 +43,15 @@ class QuotaExhaustedError(Exception):
 
 
 def _is_quota_error(error) -> bool:
-    """Checks if an exception represents an API quota exhaustion error."""
-    return QUOTA_ERROR_MARKER in str(error)
+    """Checks if an exception (or its underlying cause) represents an API quota/rate-limit error."""
+    parts = [str(error), str(getattr(error, "__cause__", "") or "")]
+    combined = " ".join(parts).lower()
+    return (
+        QUOTA_ERROR_MARKER.lower() in combined
+        or "exceeded your current quota" in combined
+        or "rate-limits" in combined
+        or ("429" in combined and ("quota" in combined or "embed" in combined))
+    )
 
 
 def _is_unchanged(chunk, chunk_id, stored_hashes) -> bool:
@@ -120,16 +127,33 @@ def _build_vector_db(chunks, embeddings):
     total_batches = len(chunk_batches)
 
     uploaded_count = 0
-    for batch_number, (batch, batch_ids) in enumerate(zip(chunk_batches, id_batches), start=1):
-        uploaded_in_batch = _upload_batch_or_stop(
-            vector_store, index_name, batch, batch_ids, batch_number, total_batches
-        )
-        uploaded_count += uploaded_in_batch
-        if uploaded_in_batch > 0 and not _is_last_batch(batch_number, total_batches):
-            _pause_between_batches()
+    uploaded_chunks = []
+    try:
+        for batch_number, (batch, batch_ids) in enumerate(zip(chunk_batches, id_batches), start=1):
+            for retry_idx in range(3):
+                try:
+                    uploaded_in_batch = _upload_batch_or_stop(
+                        vector_store, index_name, batch, batch_ids, batch_number, total_batches
+                    )
+                    break
+                except QuotaExhaustedError as qerr:
+                    cause_text = f"{qerr} {getattr(qerr, '__cause__', '') or ''}".lower()
+                    if "perday" in cause_text or "per_day" in cause_text or retry_idx == 2:
+                        raise
+                    print(
+                        f"[INFO] Hit per-minute embedding quota at batch {batch_number}/{total_batches}; "
+                        f"cooling down {config.INGESTION_RATE_LIMIT_COOLDOWN}s..."
+                    )
+                    time.sleep(config.INGESTION_RATE_LIMIT_COOLDOWN)
+            uploaded_count += uploaded_in_batch
+            uploaded_chunks.extend(batch)
+            if uploaded_in_batch > 0 and not _is_last_batch(batch_number, total_batches):
+                _pause_between_batches()
+    finally:
+        if uploaded_chunks:
+            _persist_corpus_locally(uploaded_chunks)
 
     _print_summary(chunks, uploaded_count)
-    _persist_corpus_locally(chunks)
     return vector_store
 
 

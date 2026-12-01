@@ -3,6 +3,8 @@ import re
 import time
 from typing import Any, Callable, Dict, List, Optional
 
+from langchain_core.documents import Document
+
 import config
 from backend.chain_builder import (
     NO_ANSWER_FALLBACK_MESSAGE,
@@ -15,7 +17,11 @@ from backend.chain_builder import (
 )
 from backend.utils.analytics import QueryLogger, get_query_logger
 from backend.utils.bm25 import STOPWORDS
-from backend.utils.bus_schedule import BUS_SCHEDULE_PDF_URL, resolve_bus_query
+from backend.utils.bus_schedule import (
+    BUS_SCHEDULE_PDF_URL,
+    get_structured_bus_context,
+    is_bus_query,
+)
 from backend.utils.cache_utils import SemanticResponseCache, get_response_cache
 from backend.utils.embeddings_utils import get_embeddings
 from backend.utils.escalation import EscalationHandler, get_escalation_handler
@@ -132,10 +138,12 @@ class HelpbotPipeline:
 
     @staticmethod
     def _is_time_sensitive(question: str) -> bool:
-        """Real-time transit queries depend on current clock and must not serve stale cached times."""
+        """Real-time transit queries depend on current clock/day and must not serve stale cached times."""
         q = question.lower()
-        has_transit = any(w in q for w in ("bus", "buses", "shuttle"))
-        has_clock = bool(re.search(r"\b(next|now|today|upcoming|evening|morning|tonight)\b", q))
+        has_transit = is_bus_query(q)
+        has_clock = bool(
+            re.search(r"\b(next|now|today|tomorrow|tommorrow|tmrw|tmr|upcoming|evening|morning|tonight)\b", q)
+        )
         return has_transit and has_clock
 
     @staticmethod
@@ -208,19 +216,28 @@ class HelpbotPipeline:
         return docs is not None and HelpbotPipeline._has_weak_retrieval(question, docs)
 
     @staticmethod
-    def _format_web_context(web_hits: List[Dict[str, str]], max_total_chars: int = 4500) -> str:
+    def _build_bus_docs() -> List[Document]:
+        """Packages the complete official bus timetable cleanly for LLM reasoning."""
+        return [
+            Document(
+                page_content=get_structured_bus_context(),
+                metadata={"source": BUS_SCHEDULE_PDF_URL},
+            )
+        ]
+
+    @staticmethod
+    def _format_web_context(web_hits: List[Dict[str, str]], max_total_chars: int = 9500) -> str:
         blocks = []
         used = 0
         for idx, h in enumerate(web_hits):
-            body_text = (h.get("excerpt") or h.get("snippet", ""))[:1400]
+            body_text = (h.get("excerpt") or h.get("snippet", ""))[:2800]
             block = (
                 f"Title: {h.get('title', '')}\n"
                 f"Snippet: {h.get('snippet', '')}\n"
                 f"Content: {body_text}\n"
                 f"Source: {h.get('url', '')}"
             )
-            if idx >= 2 and used + len(block) > max_total_chars:
-                # Keep compact snippet-only entry for remaining URLs without blowing token budget
+            if idx >= 3 and used + len(block) > max_total_chars:
                 block = (
                     f"Title: {h.get('title', '')}\n"
                     f"Snippet: {h.get('snippet', '')}\n"
@@ -230,12 +247,15 @@ class HelpbotPipeline:
             used += len(block)
         return "\n\n---\n\n".join(blocks)
 
-    def _run_crag_sync(self, standalone_q: str, chat_history: str, internal_context: str = ""):
-        web_hits = self.web_search_fn(standalone_q)
-        if not web_hits:
-            return None, []
+    def _build_crag_prompt(
+        self,
+        standalone_q: str,
+        chat_history: str,
+        web_hits: List[Dict[str, str]],
+        internal_context: str = "",
+    ) -> str:
         web_context = self._format_web_context(web_hits)
-        trimmed_internal = internal_context[:900] if internal_context else ""
+        trimmed_internal = internal_context[:2800] if internal_context else ""
         combined_context = (
             "NOTE: External web search results (including Wikipedia, NIRF, news, and educational portals) "
             "are included below alongside institute pages. Answer directly using verified facts from these "
@@ -246,11 +266,17 @@ class HelpbotPipeline:
                 else web_context
             )
         )
-        formatted = self.prompt.format(
+        return self.prompt.format(
             context=combined_context,
             question=standalone_q,
             chat_history=chat_history or "None",
         )
+
+    def _run_crag_sync(self, standalone_q: str, chat_history: str, internal_context: str = ""):
+        web_hits = self.web_search_fn(standalone_q)
+        if not web_hits:
+            return None, []
+        formatted = self._build_crag_prompt(standalone_q, chat_history, web_hits, internal_context)
         raw = self._invoke_with_fallback(formatted)
         body, cited = split_answer_and_sources(raw)
         if NO_ANSWER_FALLBACK_MESSAGE in body and not cited:
@@ -262,23 +288,7 @@ class HelpbotPipeline:
         web_hits = await asyncio.to_thread(self.web_search_fn, standalone_q)
         if not web_hits:
             return None, []
-        web_context = self._format_web_context(web_hits)
-        trimmed_internal = internal_context[:900] if internal_context else ""
-        combined_context = (
-            "NOTE: External web search results (including Wikipedia, NIRF, news, and educational portals) "
-            "are included below alongside institute pages. Answer directly using verified facts from these "
-            "web results and list the source URLs under 'Sources:'.\n\n"
-            + (
-                f"{trimmed_internal}\n\n--- External Web Search Results ---\n\n{web_context}"
-                if trimmed_internal
-                else web_context
-            )
-        )
-        formatted = self.prompt.format(
-            context=combined_context,
-            question=standalone_q,
-            chat_history=chat_history or "None",
-        )
+        formatted = self._build_crag_prompt(standalone_q, chat_history, web_hits, internal_context)
         raw = await self._ainvoke_with_fallback(formatted)
         body, cited = split_answer_and_sources(raw)
         if NO_ANSWER_FALLBACK_MESSAGE in body and not cited:
@@ -409,13 +419,6 @@ class HelpbotPipeline:
             needs_contextual_rewrite(clean_q, chat_history) and standalone_q == clean_q
         )
 
-        bus_answer = resolve_bus_query(standalone_q)
-        if bus_answer:
-            return self._record_and_format(
-                clean_q, bus_answer, [BUS_SCHEDULE_PDF_URL], session_id, platform,
-                start_time, False, None, False, standalone_q,
-            )
-
         time_sensitive = self._is_time_sensitive(standalone_q)
         allow_cache = not force_web and not time_sensitive and not unresolved_followup
 
@@ -428,11 +431,15 @@ class HelpbotPipeline:
                     start_time, True, hit_type, False, standalone_q,
                 )
 
-        docs = retrieve_hybrid_docs(standalone_q, self.retriever)
+        structured_bus = is_bus_query(standalone_q)
+        if structured_bus:
+            docs = self._build_bus_docs()
+        else:
+            docs = retrieve_hybrid_docs(standalone_q, self.retriever)
         retrieved_sources = extract_source_urls(docs)
         context_str = _render_context_blocks(docs)
 
-        if force_web and self.enable_web_fallback:
+        if force_web and not structured_bus and self.enable_web_fallback:
             crag_body, crag_urls = self._run_crag_sync(standalone_q, chat_history, context_str)
             if crag_body:
                 if allow_cache and self._is_cacheable_answer(crag_body):
@@ -451,7 +458,7 @@ class HelpbotPipeline:
         answer, sources = self._finalize_answer_and_sources(raw_answer, retrieved_sources)
 
         crag_used = False
-        if self.enable_web_fallback and self._should_trigger_crag(answer, standalone_q, docs):
+        if not structured_bus and self.enable_web_fallback and self._should_trigger_crag(answer, standalone_q, docs):
             crag_body, crag_urls = self._run_crag_sync(standalone_q, chat_history, context_str)
             if crag_body:
                 answer, sources = crag_body, crag_urls
@@ -497,13 +504,6 @@ class HelpbotPipeline:
             needs_contextual_rewrite(clean_q, chat_history) and standalone_q == clean_q
         )
 
-        bus_answer = resolve_bus_query(standalone_q)
-        if bus_answer:
-            return self._record_and_format(
-                clean_q, bus_answer, [BUS_SCHEDULE_PDF_URL], session_id, platform,
-                start_time, False, None, False, standalone_q,
-            )
-
         time_sensitive = self._is_time_sensitive(standalone_q)
         allow_cache = not force_web and not time_sensitive and not unresolved_followup
 
@@ -516,11 +516,15 @@ class HelpbotPipeline:
                     start_time, True, hit_type, False, standalone_q,
                 )
 
-        docs = await asyncio.to_thread(retrieve_hybrid_docs, standalone_q, self.retriever)
+        structured_bus = is_bus_query(standalone_q)
+        if structured_bus:
+            docs = self._build_bus_docs()
+        else:
+            docs = await asyncio.to_thread(retrieve_hybrid_docs, standalone_q, self.retriever)
         retrieved_sources = extract_source_urls(docs)
         context_str = _render_context_blocks(docs)
 
-        if force_web and self.enable_web_fallback:
+        if force_web and not structured_bus and self.enable_web_fallback:
             crag_body, crag_urls = await self._run_crag_async(standalone_q, chat_history, context_str)
             if crag_body:
                 if allow_cache and self._is_cacheable_answer(crag_body):
@@ -539,7 +543,7 @@ class HelpbotPipeline:
         answer, sources = self._finalize_answer_and_sources(raw_answer, retrieved_sources)
 
         crag_used = False
-        if self.enable_web_fallback and self._should_trigger_crag(answer, standalone_q, docs):
+        if not structured_bus and self.enable_web_fallback and self._should_trigger_crag(answer, standalone_q, docs):
             crag_body, crag_urls = await self._run_crag_async(standalone_q, chat_history, context_str)
             if crag_body:
                 answer, sources = crag_body, crag_urls

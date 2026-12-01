@@ -32,7 +32,14 @@ def _normalize_web_query(query: str) -> str:
         q,
         flags=re.IGNORECASE,
     )
+    q = re.sub(
+        r"\b(ex|prev|previous|past|old)[\s-]+hod\b",
+        "former Head of Department",
+        q,
+        flags=re.IGNORECASE,
+    )
     q = re.sub(r"\bavg\b", "average", q, flags=re.IGNORECASE)
+    q = re.sub(r"\bcs\b", "Computer Science CSE", q, flags=re.IGNORECASE)
     q = re.sub(r"\bhod\b", "Head of Department", q, flags=re.IGNORECASE)
     q = re.sub(r"\bcdc\b", "Career Development Centre placement", q, flags=re.IGNORECASE)
     q = re.sub(r"\bcif\b", "Central Instrumentation Facility", q, flags=re.IGNORECASE)
@@ -41,7 +48,7 @@ def _normalize_web_query(query: str) -> str:
     return q
 
 
-def _fetch_page_excerpt(url: str, max_chars: int = 1400, timeout: int = 5, query: str = "") -> str:
+def _fetch_page_excerpt(url: str, max_chars: int = 2800, timeout: int = 5, query: str = "") -> str:
     """Fetches a focused text excerpt from a web result URL centered on query matches."""
     if url.lower().endswith(".pdf"):
         return ""
@@ -60,17 +67,19 @@ def _fetch_page_excerpt(url: str, max_chars: int = 1400, timeout: int = 5, query
         if query:
             terms = [
                 t for t in re.findall(r"\w+", query.lower())
-                if len(t) >= 3 and t not in _WEB_NOISE_TERMS
+                if len(t) >= 2 and t not in _WEB_NOISE_TERMS
             ]
             if terms:
                 lower = text.lower()
-                best_pos, best_score = 0, 0
+                # Mini-IDF weighting: rare terms on the page (e.g. "head") outweigh repeated words
+                term_weights = {t: 1.0 / max(1, lower.count(t)) for t in set(terms)}
+                best_pos, best_score = 0, 0.0
                 step = max(250, max_chars // 3)
                 for pos in range(0, len(text), step):
                     window = lower[pos : pos + max_chars]
-                    hits = sum(1 for t in terms if t in window)
-                    if hits > best_score:
-                        best_score = hits
+                    score = sum(w for t, w in term_weights.items() if t in window)
+                    if score > best_score:
+                        best_score = score
                         best_pos = pos
                 if best_score > 0:
                     start = best_pos
@@ -149,9 +158,9 @@ def _search_duckduckgo(search_q: str, limit: int, timeout: float) -> List[Dict[s
 
 def search_iitpkd_web(
     query: str,
-    max_results: int = 4,
+    max_results: int = 5,
     fetch_pages: bool = True,
-    timeout: float = 5.0,
+    timeout: float = 6.0,
 ) -> List[Dict[str, str]]:
     """
     Corrective RAG (CRAG) multi-website search running DuckDuckGo HTML search
@@ -183,11 +192,11 @@ def search_iitpkd_web(
                 results.append(w_hit)
 
     if fetch_pages and results:
-        targets = [r for r in results[:3] if not r.get("excerpt")]
-        with ThreadPoolExecutor(max_workers=3) as pool:
+        targets = [r for r in results[:4] if not r.get("excerpt")]
+        with ThreadPoolExecutor(max_workers=4) as pool:
             excerpts = list(
                 pool.map(
-                    lambda u: _fetch_page_excerpt(u, timeout=3, query=primary_search_q),
+                    lambda u: _fetch_page_excerpt(u, max_chars=2800, timeout=5, query=primary_search_q),
                     [t["url"] for t in targets],
                 )
             )

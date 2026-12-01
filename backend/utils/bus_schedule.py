@@ -90,30 +90,50 @@ def _day_bucket(weekday: int) -> Tuple[str, str]:
     return "weekday", "Working Day"
 
 
-def _normalize_bus_query(q: str) -> str:
-    q = re.sub(r"\b(sahayadri|sahyadiri|sahyadry)\b", "sahyadri", q)
-    q = re.sub(r"\bwisepark\b", "wise park", q)
-    return q
+_COMPLEX_BUS_MODIFIERS_RE = re.compile(
+    r"\d|\b(after|before|between|around|until|except|last|first|how\s+many|frequency|tomorrow|tommorrow|tmrw|tmr)\b"
+)
 
 
-def _extract_requested_minutes(q: str) -> Optional[int]:
-    """Parses explicit clock times like 'after 10:07 am', 'at 5 pm', or '14:30'."""
-    m = re.search(r"\b(?:after|from|at|around|by|post)?\s*(\d{1,2})(?::([0-5]\d))?\s*(am|pm)\b", q)
-    if m:
-        hour = int(m.group(1))
-        minute = int(m.group(2) or 0)
-        ampm = m.group(3)
-        if 1 <= hour <= 12:
-            if ampm == "am":
-                hour = 0 if hour == 12 else hour
-            else:
-                hour = 12 if hour == 12 else hour + 12
-            return hour * 60 + minute
+def is_bus_query(question: str) -> bool:
+    """Returns True if the question is asking about campus or town buses/shuttles."""
+    return bool(re.search(r"\b(bus|buses|shuttle)\b", question.lower()))
 
-    m24 = re.search(r"\b(?:after|from|at|around|by|post)\s+([01]?\d|2[0-3]):([0-5]\d)\b", q)
-    if m24:
-        return int(m24.group(1)) * 60 + int(m24.group(2))
-    return None
+
+def get_structured_bus_context(now: Optional[datetime] = None) -> str:
+    """
+    Renders the complete, cleanly labeled official IIT Palakkad bus timetable
+    (07/Aug/2026) so the LLM can answer arbitrary bus constraints accurately
+    without parsing fragmented PDF chunks.
+    """
+    now = now or get_institute_now()
+    lines = [
+        f"Official IIT Palakkad Bus Schedule (effective 07/Aug/2026)",
+        f"Current IST time: {now.strftime('%A, %Y-%m-%d %I:%M %p').lstrip('0')}",
+    ]
+    labels = {
+        "weekday": "Working Days (Monday to Friday)",
+        "saturday": "Saturdays and Holidays",
+        "sunday": "Sundays",
+    }
+    for bucket, label in labels.items():
+        n2s = ", ".join(_fmt_time(h, m) for h, m in INTERCAMPUS_SCHEDULES[bucket]["nila_to_sahyadri"])
+        s2n = ", ".join(_fmt_time(h, m) for h, m in INTERCAMPUS_SCHEDULES[bucket]["sahyadri_to_nila"])
+        lines.append(f"\n[{label} — Intercampus Buses]")
+        lines.append(f"- Nila -> Sahyadri: {n2s}")
+        lines.append(f"- Sahyadri -> Nila: {s2n}")
+
+    lines.append("\n[Palakkad Town Buses] (day codes: 0=Mon, 1=Tue, 2=Wed, 3=Thu, 4=Fri, 5=Sat, 6=Sun)")
+    for _, _, desc, days in TOWN_OUTBOUND_FROM_IIT:
+        lines.append(f"- IIT -> Palakkad Town: {desc} | operating_days={days}")
+    for _, _, desc, days in TOWN_INBOUND_TO_IIT:
+        lines.append(f"- Palakkad Town -> IIT: {desc} | operating_days={days}")
+
+    lines.append("\n[Wise Park Junction Buses]")
+    lines.append("- Working Days: Nila (8:15 AM) -> Wise Park Junction (8:30 AM) -> Nila Manogata (8:45 AM) -> Sahyadri (9:00 AM); Sahyadri (6:15 PM) -> Nila Gate -> Wise Park Junction (6:45 PM) -> Nila Manogata (7:00 PM)")
+    lines.append("- Saturdays/Holidays: Nila (8:45 AM) -> Wise Park Junction (9:00 AM) -> Nila Manogata (9:15 AM) -> Sahyadri (9:30 AM); Sahyadri (6:15 PM) -> Nila Gate -> Wise Park Junction (6:45 PM) -> Nila Manogata (7:00 PM)")
+    lines.append("- Sundays: No Wise Park service runs on Sundays.")
+    return "\n".join(lines)
 
 
 def _detect_target_day(q: str, now: datetime) -> Tuple[int, str, bool]:
@@ -122,13 +142,9 @@ def _detect_target_day(q: str, now: datetime) -> Tuple[int, str, bool]:
         "monday": 0, "tuesday": 1, "wednesday": 2, "thursday": 3,
         "friday": 4, "saturday": 5, "sunday": 6,
     }
-    day_names = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
     for name, idx in day_map.items():
         if re.search(rf"\b{name}\b", q):
             return idx, name.capitalize(), idx != now.weekday()
-    if re.search(r"\b(tomorrow|tommorrow|tmrw|tmr)\b", q):
-        tmr = (now.weekday() + 1) % 7
-        return tmr, f"tomorrow ({day_names[tmr]})", True
     return now.weekday(), f"today ({now.strftime('%A')})", False
 
 
@@ -137,19 +153,13 @@ def _detect_route(q: str) -> Optional[str]:
     has_sahyadri = "sahyadri" in q
     has_town = bool(re.search(r"\b(town|city|pakkad|palakkad|stadium|kalleppulley)\b", q))
 
-    if "wise park" in q:
+    if "wise park" in q or "wisepark" in q:
         return "wise_park"
 
-    # Explicit "X to Y" or "to Y from X" syntax takes top priority
-    place_pat = r"(sahyadri|nila|iit|iitpkd|campus|town|city|pakkad|palakkad|stadium)"
-    m_to_from = re.search(rf"\bto\s+{place_pat}\s+from\s+{place_pat}\b", q)
-    if m_to_from:
-        dest, orig = m_to_from.group(1), m_to_from.group(2)
-    else:
-        m = re.search(rf"\b{place_pat}\s+to\s+{place_pat}\b", q)
-        orig, dest = (m.group(1), m.group(2)) if m else (None, None)
-
-    if orig and dest:
+    # Explicit "X to Y" syntax takes top priority
+    m = re.search(r"\b(sahyadri|nila|iit|iitpkd|campus|town|city|pakkad|palakkad|stadium)\s+to\s+(sahyadri|nila|iit|iitpkd|campus|town|city|pakkad|palakkad|stadium)\b", q)
+    if m:
+        orig, dest = m.group(1), m.group(2)
         if orig == "sahyadri" and dest == "nila":
             return "sahyadri_to_nila"
         if orig == "nila" and dest == "sahyadri":
@@ -178,12 +188,15 @@ def _detect_route(q: str) -> Optional[str]:
 
 def resolve_bus_query(question: str, now: Optional[datetime] = None) -> Optional[str]:
     """
-    Deterministically resolves campus & Palakkad Town bus timing queries against
-    the official 07/Aug/2026 schedule, preventing AM/PM and route-direction errors.
-    Returns None if the query is not a covered bus schedule request.
+    Fast-path resolver for straightforward current-time 'next bus' queries.
+    Complex or constrained queries (custom times, 'tomorrow/tmrw', ranges, 'last',
+    counts) intentionally return None so HelpbotPipeline sends the full structured
+    bus timetable to the LLM for general reasoning.
     """
-    q = _normalize_bus_query(question.lower().strip())
-    if not re.search(r"\b(bus|buses|shuttle)\b", q):
+    q = question.lower().strip()
+    if not is_bus_query(q):
+        return None
+    if _COMPLEX_BUS_MODIFIERS_RE.search(q):
         return None
 
     route = _detect_route(q)
@@ -191,13 +204,9 @@ def resolve_bus_query(question: str, now: Optional[datetime] = None) -> Optional
         return None
 
     now = now or get_institute_now()
-    weekday, day_label, is_future_day = _detect_target_day(q, now)
+    weekday, day_label, skip_time_filter = _detect_target_day(q, now)
     bucket, _ = _day_bucket(weekday)
-    requested_mins = _extract_requested_minutes(q)
-    ref_mins = requested_mins if requested_mins is not None else (now.hour * 60 + now.minute)
-    skip_time_filter = is_future_day and requested_mins is None
-    now_mins = ref_mins
-    ref_time_label = _fmt_time(ref_mins // 60, ref_mins % 60)
+    now_mins = now.hour * 60 + now.minute
 
     if route in ("sahyadri_to_nila", "nila_to_sahyadri"):
         slots = INTERCAMPUS_SCHEDULES[bucket][route]
@@ -213,8 +222,8 @@ def resolve_bus_query(question: str, now: Optional[datetime] = None) -> Optional
         upcoming = [(h, m) for h, m in slots if (h * 60 + m) >= now_mins]
         if not upcoming:
             return (
-                f"No more buses from {route_label} {day_label} after {ref_time_label} "
-                f"(last bus is at {_fmt_time(*slots[-1])})."
+                f"No more buses from {route_label} {day_label} after {now.strftime('%I:%M %p').lstrip('0')} "
+                f"(last bus was at {_fmt_time(*slots[-1])})."
             )
 
         next_bus = _fmt_time(*upcoming[0])

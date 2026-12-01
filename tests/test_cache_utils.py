@@ -164,6 +164,10 @@ def test_semantic_cache_blocks_conflicting_qualifiers():
     assert qual_cache.get("what are mess dinner timings?") is None
     qual_cache.put("cse syllabus", "CSE courses")
     assert qual_cache.get("mme syllabus") is None
+    qual_cache.put("dean", "List of Deans")
+    assert qual_cache.get("dean academics") is None
+    qual_cache.put("cse hod", "Dr Piyush")
+    assert qual_cache.get("dse hod") is None
 def test_put_survives_a_readonly_database(monkeypatch, tmp_path):
     cache = SemanticResponseCache(db_path=str(tmp_path / "c.db"))
 
