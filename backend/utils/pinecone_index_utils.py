@@ -26,12 +26,27 @@ def _find_matching_index_name(client, embeddings):
     Dependencies: calls embeddings.embed_query().
     Utilities: called by _get_or_create_index().
     """
-    sample_vector = embeddings.embed_query("warmup")
-    dimension = len(sample_vector)
     target_name = config.PINECONE_INDEX_NAME
-    preferred_name = f"{target_name}-{dimension}"
-
     existing_indexes = {item["name"] for item in client.list_indexes()}
+
+    try:
+        sample_vector = embeddings.embed_query("warmup")
+        dimension = len(sample_vector)
+    except Exception:
+        # When embedding quota/API is temporarily exhausted at startup,
+        # resolve the existing provisioned index instead of crashing server boot.
+        prefixed = sorted(
+            (name for name in existing_indexes if name.startswith(f"{target_name}-")),
+            key=lambda n: int(n.rsplit("-", 1)[-1]) if n.rsplit("-", 1)[-1].isdigit() else 0,
+            reverse=True,
+        )
+        fallback_name = prefixed[0] if prefixed else (target_name if target_name in existing_indexes else None)
+        if fallback_name:
+            index_info = client.describe_index(fallback_name)
+            return fallback_name, index_info.get("dimension")
+        raise
+
+    preferred_name = f"{target_name}-{dimension}"
 
     if preferred_name in existing_indexes:
         index_info = client.describe_index(preferred_name)

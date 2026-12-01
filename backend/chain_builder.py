@@ -197,22 +197,27 @@ def retrieve_hybrid_docs(
     sub_queries = split_compound_query(question)
     expanded_query = expand_institute_query(question)
 
-    # Path 1: Dense retrieval across main + sub-queries
+    # Path 1: Dense retrieval across main + sub-queries (graceful BM25 fallback on quota/API errors)
     dense_docs: List[Any] = []
     seen_dense = set()
-    for sq in sub_queries:
-        if hasattr(dense_retriever, "invoke"):
-            hits = dense_retriever.invoke(sq)
-        elif hasattr(dense_retriever, "get_relevant_documents"):
-            hits = dense_retriever.get_relevant_documents(sq)
-        else:
-            hits = []
+    if dense_retriever is not None:
+        for sq in sub_queries:
+            try:
+                if hasattr(dense_retriever, "invoke"):
+                    hits = dense_retriever.invoke(sq)
+                elif hasattr(dense_retriever, "get_relevant_documents"):
+                    hits = dense_retriever.get_relevant_documents(sq)
+                else:
+                    hits = []
+            except Exception as err:
+                print(f"[WARN] Dense retrieval unavailable ({err}); falling back to local BM25 corpus.")
+                hits = []
 
-        for doc in hits:
-            content = getattr(doc, "page_content", str(doc))
-            if content not in seen_dense:
-                seen_dense.add(content)
-                dense_docs.append(doc)
+            for doc in hits:
+                content = getattr(doc, "page_content", str(doc))
+                if content not in seen_dense:
+                    seen_dense.add(content)
+                    dense_docs.append(doc)
 
     # Path 2: Sparse BM25 across full local corpus (fallback to dense candidates)
     sparse_docs = _corpus_bm25.search(expanded_query, k=35)
